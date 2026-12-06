@@ -3,13 +3,12 @@ id: TASK-6
 title: >-
   observability: one structured log line per tool call (tool, model, route,
   time, result)
-status: Deferred
+status: In Progress
 assignee: []
 created_date: '2026-11-19T21:27:00Z'
-updated_date: '2026-11-20T02:12:00Z'
+updated_date: '2026-12-06T17:40:00Z'
 labels:
   - observability
-  - deferred
 dependencies: []
 priority: low
 ordinal: 6000

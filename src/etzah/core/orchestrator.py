@@ -6,6 +6,7 @@ from typing import Any
 
 from ..services.cache import ResponseCache
 from ..tools.base import ToolOutput
+from .observability import log_tool_call, summarize_trace, tool_call_trace
 from .registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -31,10 +32,34 @@ class ConversationOrchestrator:
         self, tool_name: str, parameters: dict[str, Any], request_id: str | None = None
     ) -> ToolOutput:
         """Execute a single tool, serving a cached result when the tool allows it."""
+        call_started = time.monotonic()
+        req_private_only = isinstance(parameters, dict) and parameters.get("private_only") is True
+
         tool = self.tool_registry.get_tool(tool_name)
         if not tool:
             output = ToolOutput(success=False, error=f"Unknown tool: {tool_name}")
             output.tool_name = tool_name
+            log_tool_call(
+                tool=tool_name,
+                model=None,
+                route="none",
+                duration_ms=(time.monotonic() - call_started) * 1000,
+                result="error",
+                error_type="UnknownTool",
+            )
+            return output
+
+        if not isinstance(parameters, dict):
+            output = ToolOutput(success=False, error="Tool parameters must be an object")
+            output.tool_name = tool_name
+            log_tool_call(
+                tool=tool_name,
+                model=None,
+                route="none",
+                duration_ms=(time.monotonic() - call_started) * 1000,
+                result="error",
+                error_type="InvalidParameter",
+            )
             return output
 
         if "private_only" in parameters:
@@ -45,31 +70,105 @@ class ConversationOrchestrator:
                     error=f"Tool '{tool_name}' does not accept 'private_only'",
                 )
                 output.tool_name = tool_name
+                log_tool_call(
+                    tool=tool_name,
+                    model=None,
+                    route="none",
+                    duration_ms=(time.monotonic() - call_started) * 1000,
+                    result="error",
+                    error_type="InvalidParameter",
+                )
                 return output
             if not isinstance(parameters["private_only"], bool):
                 output = ToolOutput(success=False, error="private_only must be a boolean")
                 output.tool_name = tool_name
+                log_tool_call(
+                    tool=tool_name,
+                    model=None,
+                    route="none",
+                    duration_ms=(time.monotonic() - call_started) * 1000,
+                    result="error",
+                    error_type="InvalidParameter",
+                )
                 return output
 
-        cache_key = self._cache_key(tool, tool_name, parameters)
-        if cache_key:
-            cached_result = self.cache.get(cache_key)
-            if cached_result:
-                logger.info(f"Cache hit for {tool_name}")
-                return cached_result
+        cached_result: ToolOutput | None = None
+        with tool_call_trace() as trace:
+            try:
+                cache_key = self._cache_key(tool, tool_name, parameters)
+                if cache_key:
+                    cached = self.cache.get(cache_key)
+                    if cached:
+                        cached_result = cached
+                if cached_result is None:
+                    output = await tool.execute(parameters)
+                    elapsed_ms = (time.monotonic() - call_started) * 1000
+                    output.execution_time_ms = elapsed_ms
+                    (
+                        traced_model,
+                        traced_route,
+                        fallback,
+                        any_private,
+                        traced_error_type,
+                        calls,
+                    ) = summarize_trace(trace.snapshot())
+                    if output.model_used is None and traced_model is not None:
+                        output.model_used = traced_model
 
-        started = time.monotonic()
-        output = await tool.execute(parameters)
-        output.execution_time_ms = (time.monotonic() - started) * 1000
+                    # A tool can veto caching one result, e.g. a partial one
+                    if cache_key and output.success and output.metadata.get("cacheable", True):
+                        self.cache.set(cache_key, output)
 
-        # A tool can veto caching one result, e.g. a partial one
-        if cache_key and output.success and output.metadata.get("cacheable", True):
-            self.cache.set(cache_key, output)
+                    self.total_executions += 1
+                    if output.success:
+                        self.successful_executions += 1
+                    self.total_execution_ms += elapsed_ms
+            except Exception as exc:
+                elapsed_ms = (time.monotonic() - call_started) * 1000
+                (
+                    traced_model,
+                    traced_route,
+                    fallback,
+                    any_private,
+                    _,
+                    calls,
+                ) = summarize_trace(trace.snapshot())
+                log_tool_call(
+                    tool=tool_name,
+                    model=traced_model,
+                    route=traced_route,
+                    duration_ms=elapsed_ms,
+                    result="error",
+                    fallback=fallback,
+                    private_only=req_private_only or any_private,
+                    error_type=type(exc).__name__,
+                    calls=calls,
+                )
+                raise
 
-        self.total_executions += 1
-        if output.success:
-            self.successful_executions += 1
-        self.total_execution_ms += output.execution_time_ms
+        if cached_result is not None:
+            logger.info(f"Cache hit for {tool_name}")
+            log_tool_call(
+                tool=tool_name,
+                model=cached_result.model_used,
+                route="cache",
+                duration_ms=(time.monotonic() - call_started) * 1000,
+                result="ok" if cached_result.success else "error",
+                private_only=req_private_only,
+            )
+            return cached_result
+
+        log_tool_call(
+            tool=tool_name,
+            model=output.model_used,
+            route=traced_route,
+            duration_ms=elapsed_ms,
+            result="ok" if output.success else "error",
+            fallback=fallback,
+            private_only=req_private_only or any_private,
+            error_type=traced_error_type if not output.success else None,
+            calls=calls,
+        )
 
         return output
 

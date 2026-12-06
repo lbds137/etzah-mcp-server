@@ -172,7 +172,8 @@ src/etzah/
 │   ├── list_models.py, set_model.py, recommend_model.py, server_info.py
 ├── core/
 │   ├── registry.py      # Tool discovery (concrete MCPTool subclasses)
-│   └── orchestrator.py  # Tool execution, response cache, execution counts
+│   ├── orchestrator.py  # Tool execution, response cache, execution counts
+│   └── observability.py # Structured single-line tool_call JSON logging
 └── services/
     ├── cache.py         # Response cache (LRU + TTL)
     └── session_manager.py  # Conversation sessions
@@ -311,7 +312,8 @@ ETZAH_CLAUDE_CLI=1                                # Route explicit Anthropic mod
 # From Claude
 mcp__etzah__server_info
 
-# Check logs
+# Check logs (each tool call emits one `tool_call {...}` JSON line on `etzah.core.observability`
+# with `tool`, `model`, `route`, `duration_ms`, `result`, plus optional `fallback`/`private_only`/`error_type`/`calls`)
 tail -f ~/.claude-mcp-servers/etzah/logs/etzah-mcp-server.log
 ```
 

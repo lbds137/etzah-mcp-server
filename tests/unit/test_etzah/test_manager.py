@@ -550,6 +550,19 @@ class TestModelManagerCliAndPrivacyRouting:
         )
         assert ModelManager._openrouter_id("GLM-5.2") == "z-ai/glm-5.2"
         assert ModelManager._openrouter_id("~Claude-Sonnet-4-6") == ("~anthropic/claude-sonnet-4-6")
+        # Pinned non-latest Gemini IDs drop `~`; floating `-latest` Gemini IDs keep it
+        assert ModelManager._openrouter_id("~google/gemini-4-carbon") == "google/gemini-4-carbon"
+        assert (
+            ModelManager._openrouter_id("~google/gemini-4-carbon-high") == "google/gemini-4-carbon"
+        )
+        assert ModelManager._openrouter_id("~google/gemini-4-latest") == "~google/gemini-4-latest"
+        # Fallthrough lowercases non-preset IDs while preserving @preset/ slug case
+        assert ModelManager._openrouter_id("~OpenAI/GPT-Sol-Latest") == "~openai/gpt-sol-latest"
+        assert (
+            ModelManager._openrouter_id("OpenAI/GPT-5@preset/MyCustomPreset")
+            == "openai/gpt-5@preset/MyCustomPreset"
+        )
+        assert ModelManager._openrouter_id("İ/Model@preset/MyCase") == "i\u0307/model@preset/MyCase"
 
     @patch("etzah.manager.ClaudeCliProvider")
     @patch("etzah.manager.OpenRouterProvider")

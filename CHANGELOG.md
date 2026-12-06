@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Structured single-line observability logging: every MCP tool call emits one `tool_call {...}` JSON line on `etzah.core.observability` with `tool`, resolved `model`, `route` (`zai-plan`, `agy-cli`, `claude-cli`, `openrouter`, `->openrouter` / `->privacy-gate` fallbacks, `zai-unavailable->openrouter`, `cache`, gates, `none`, or `multiple` with per-call `calls` for multi-call tools like `debate`), `duration_ms`, and `result` (never logging prompts, responses, or keys).
 - Conversation sessions persist across reconnects and server restarts in `~/.claude-mcp-servers/etzah/sessions.json` (atomic `0600` writes with multi-process file locking; configurable via `ETZAH_SESSIONS_FILE`, set empty to disable; corrupt/unsupported files are backed up before the first overwrite).
 
 ### Changed

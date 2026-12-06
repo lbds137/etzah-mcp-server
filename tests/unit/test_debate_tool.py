@@ -407,6 +407,25 @@ class TestDebateCriteriaAndPrivacy:
         assert all(kw == {"private_only": True} for _, kw in manager.extra_kwargs)
 
     @pytest.mark.asyncio
+    async def test_synth_independence_compares_canonical_ids(self):
+        """A bare Gemini Pro alias that spoke counts as speaking, so the synth is not Gemini."""
+        manager = replying_manager()
+        manager.active_model = "~openai/gpt-sol-latest"
+        with patch("etzah._server_instance", SimpleNamespace(model_manager=manager)):
+            result = await DebateTool().execute(
+                {
+                    "topic": "Canonical",
+                    "models": ["~openai/gpt-sol-latest", "~google/gemini-pro-latest"],
+                    "rounds": 1,
+                    "private_only": True,
+                }
+            )
+
+        assert result.success is True
+        # Two debaters, then the synthesis call: the synth is the independent fallback
+        assert [m for m, _ in manager.prompts][2] == "mistralai/mistral-medium-3-5"
+
+    @pytest.mark.asyncio
     async def test_missing_criteria_table_warns_and_vetoes_caching(self):
         """A synthesis that omits a Markdown criteria table warns and sets cacheable=False."""
         manager = replying_manager()

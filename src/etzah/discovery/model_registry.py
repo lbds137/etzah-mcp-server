@@ -62,6 +62,8 @@ class ModelMetadata:
 # alias entries: list_models shows live pricing.
 # Families without an alias (Qwen, MiniMax, Mistral) are pinned and go stale,
 # as do the :free IDs; `python scripts/check_models.py` finds dead IDs.
+# Gemini is pinned by choice: the owner's ruling is Gemini 4 only, and
+# Google's Pro/Flash aliases don't name a generation (test_google_models_are_gemini_4).
 #
 # Ratings follow published benchmarks where they exist (sources are noted on
 # TASK_RECOMMENDATIONS). Most of these models are too new for independent
@@ -115,7 +117,7 @@ MODEL_REGISTRY: dict[str, ModelMetadata] = {
         description="OpenAI's fast, low-cost tier",
         recommended_for=["quick_tasks", "summaries", "classification"],
     ),
-    # === Google ===
+    # === Google (pinned: Gemini 4 only) ===
     "google/gemini-4-carbon": ModelMetadata(
         model_class=ModelClass.DEEP,
         context_window=1_048_576,

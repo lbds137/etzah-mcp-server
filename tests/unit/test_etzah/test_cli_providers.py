@@ -292,6 +292,10 @@ class TestAgyCliProvider:
         assert provider.resolve("google/--bad-flag") is None
         assert provider.resolve("google/gemini-pro-latest:free") is None
         assert provider.resolve("~openai/gpt-sol-latest") is None
+        # Native IDs are case-insensitive and come back lowercase
+        assert provider.resolve("Google/Gemini-4-Carbon") == "gemini-4-carbon-high"
+        assert provider.resolve("GEMINI-4-CARBON-HIGH") == "gemini-4-carbon-high"
+        assert provider.resolve("google/gemini-4-") is None
 
     def test_generate_missing_dash_nul_and_missing_binary(self):
         provider = AgyCliProvider(binary="nonexistent-agy-bin")

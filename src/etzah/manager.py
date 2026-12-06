@@ -20,6 +20,7 @@ from .providers import (
     private_openrouter_providers,
 )
 from .providers.base import AuthenticationError, ModelNotFoundError, RateLimitError
+from .providers.cli_sub import AGY_EFFORT_SUFFIXES
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ class ModelManager:
             default_model: Default model to use. If None, reads from ETZAH_DEFAULT_MODEL
                           or defaults to "~openai/gpt-sol-latest".
             timeout: Request timeout in seconds. If None, reads from ETZAH_TIMEOUT
-                    or defaults to 600.0 (10 minutes).
+                    (milliseconds, divided by 1000) or defaults to 600.0 (10 minutes).
             cli_timeout: Local subscription CLI timeout in seconds. If None, reads from
                         ETZAH_CLI_TIMEOUT (seconds) or defaults to `timeout` (600.0s).
         """
@@ -480,7 +481,7 @@ class ModelManager:
     def _strip_agy_effort_suffix(gemini_slug: str) -> str:
         """Strip Antigravity CLI effort suffixes (-xhigh/-high/-medium/-low) for OpenRouter."""
         lowered = gemini_slug.lower()
-        for suffix in ("-xhigh", "-high", "-medium", "-low"):
+        for suffix in AGY_EFFORT_SUFFIXES:
             if lowered.endswith(suffix) and len(gemini_slug) > len(suffix):
                 return gemini_slug[: -len(suffix)]
         return gemini_slug
@@ -498,11 +499,13 @@ class ModelManager:
             if lowered == "glm-latest":
                 return "~z-ai/glm-latest"
             return f"z-ai/{unprefixed}"
+        # Gemini is Gemini 4 only (owner ruling 2026-12-06): the Pro/Flash aliases map to
+        # pinned Gemini 4 IDs rather than to Google's family aliases.
+        if lowered in ("gemini-pro", "gemini-pro-latest", "google/gemini-pro-latest"):
+            return "google/gemini-4-carbon"
+        if lowered in ("gemini-flash", "gemini-flash-latest", "google/gemini-flash-latest"):
+            return "google/gemini-4-hydrogen"
         if lowered.startswith("gemini-"):
-            if lowered in ("gemini-pro", "gemini-pro-latest"):
-                return "~google/gemini-pro-latest"
-            if lowered in ("gemini-flash", "gemini-flash-latest"):
-                return "~google/gemini-flash-latest"
             slug = ModelManager._strip_agy_effort_suffix(unprefixed)
             return f"{'~' if has_tilde else ''}google/{slug}"
         if lowered.startswith("google/gemini-"):

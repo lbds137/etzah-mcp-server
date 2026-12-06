@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Gemini is Gemini 4 only: the registry, the private debate panel, the bare and `~google/gemini-*-latest` alias mapping, and the agy defaults now use `google/gemini-4-carbon` / `-neon` / `-hydrogen`; unsuffixed agy Gemini 4 IDs get `-high`, and `gemini-3.8-flash` is no longer agy-native.
+
 ### Removed
 - Removed the `council-keys` read-both fallback; both machines re-encrypted under `etzah-keys` on 2026-12-03.
 

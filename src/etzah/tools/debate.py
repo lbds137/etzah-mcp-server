@@ -23,12 +23,12 @@ logger = logging.getLogger(__name__)
 DEFAULT_PANEL = ["~openai/gpt-sol-latest", "~z-ai/glm-latest", "~moonshotai/kimi-latest"]
 PRIVATE_DEFAULT_PANEL = [
     "~openai/gpt-sol-latest",
-    "~google/gemini-pro-latest",
+    "google/gemini-4-carbon",
     "mistralai/mistral-medium-3-5",
 ]
 PRIVATE_SYNTHESIS_FALLBACKS = (
     "~openai/gpt-sol-latest",
-    "~google/gemini-pro-latest",
+    "google/gemini-4-carbon",
     "mistralai/mistral-medium-3-5",
 )
 MIN_DEBATERS = 2

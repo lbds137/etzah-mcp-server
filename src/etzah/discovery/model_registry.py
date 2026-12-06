@@ -116,8 +116,8 @@ MODEL_REGISTRY: dict[str, ModelMetadata] = {
         recommended_for=["quick_tasks", "summaries", "classification"],
     ),
     # === Google ===
-    "~google/gemini-pro-latest": ModelMetadata(  # gemini-3.1-pro-preview
-        model_class=ModelClass.PRO,
+    "google/gemini-4-carbon": ModelMetadata(
+        model_class=ModelClass.DEEP,
         context_window=1_048_576,
         strengths={
             TaskType.CODING: "A",
@@ -127,11 +127,27 @@ MODEL_REGISTRY: dict[str, ModelMetadata] = {
             TaskType.LONG_CONTEXT: "S",
             TaskType.GENERAL: "A",
         },
-        description="Google flagship; takes text, image, video and audio",
-        notes="Gemini 3.1 Pro scores 95.5% GPQA Diamond; it dates from February 2026",
+        description="Google's Gemini 4 frontier tier; takes text, image, video and audio",
+        notes=(
+            "$4/$20 per 1M (OpenRouter, 2026-12-06); not yet scored on GPQA Diamond or LMArena here"
+        ),
         recommended_for=["vision", "long_context", "reasoning", "research"],
     ),
-    "~google/gemini-flash-latest": ModelMetadata(  # gemini-3.8-flash
+    "google/gemini-4-neon": ModelMetadata(
+        model_class=ModelClass.PRO,
+        context_window=1_048_576,
+        strengths={
+            TaskType.CODING: "A",
+            TaskType.REASONING: "A",
+            TaskType.VISION: "A",
+            TaskType.LONG_CONTEXT: "A",
+            TaskType.GENERAL: "A",
+        },
+        description="Google's Gemini 4 mid tier: fast, coding and agentic",
+        notes="$3/$15 per 1M (OpenRouter, 2026-12-06)",
+        recommended_for=["coding", "agentic", "general"],
+    ),
+    "google/gemini-4-hydrogen": ModelMetadata(
         model_class=ModelClass.FLASH,
         context_window=1_048_576,
         strengths={
@@ -140,7 +156,8 @@ MODEL_REGISTRY: dict[str, ModelMetadata] = {
             TaskType.VISION: "A",
             TaskType.GENERAL: "B",
         },
-        description="Google's fast multimodal tier; takes text, image, video and audio",
+        description="Google's Gemini 4 high-efficiency tier; takes text, image, video and audio",
+        notes="$1.50/$7.50 per 1M (OpenRouter, 2026-12-06)",
         recommended_for=["quick_vision", "video", "fast_responses"],
     ),
     # === DeepSeek ===
@@ -289,7 +306,7 @@ TASK_RECOMMENDATIONS: dict[TaskType, list[str]] = {
     # GPQA Diamond (Sept 2026)
     TaskType.REASONING: [
         "~openai/gpt-astra-latest",  # 96.1% (vendor-reported)
-        "~google/gemini-pro-latest",  # 95.5%
+        "google/gemini-4-carbon",  # not yet scored; placed by tier
         "~deepseek/deepseek-pro-latest",
         "~openai/gpt-sol-latest",
     ],
@@ -297,28 +314,28 @@ TASK_RECOMMENDATIONS: dict[TaskType, list[str]] = {
     TaskType.CREATIVE: [
         "~moonshotai/kimi-latest",  # #2 overall, top non-Anthropic
         "~openai/gpt-sol-latest",  # GPT-5.6 Sol was #3; GPT-6 not yet scored
-        "~google/gemini-pro-latest",
+        "google/gemini-4-carbon",
     ],
     # No vision leaderboard covers these models yet: ordered by tier, then by
     # the input modalities OpenRouter lists
     TaskType.VISION: [
-        "~google/gemini-pro-latest",  # text, image, video, audio
+        "google/gemini-4-carbon",  # text, image, video, audio
         "qwen/qwen3.8-max-0902",  # text, image, video
         "~moonshotai/kimi-latest",  # text, image, video
-        "~google/gemini-flash-latest",  # text, image, video, audio
+        "google/gemini-4-hydrogen",  # text, image, video, audio
     ],
     # No long-context benchmark covers these models yet, and all four serve
     # about 1M tokens: ordered by rating
     TaskType.LONG_CONTEXT: [
-        "~google/gemini-pro-latest",  # rated S
+        "google/gemini-4-carbon",  # rated S
         "~z-ai/glm-latest",
         "~deepseek/deepseek-pro-latest",
         "~openai/gpt-sol-latest",
     ],
-    # LMArena text puts Gemini 3.1 Pro in its frontier tier; GPT-6 and the
-    # open-weight models are not yet scored there
+    # LMArena text has not yet scored Gemini 4 Carbon, GPT-6 or the open-weight
+    # models: Carbon placed first by tier (frontier pricing)
     TaskType.GENERAL: [
-        "~google/gemini-pro-latest",
+        "google/gemini-4-carbon",
         "~openai/gpt-sol-latest",
         "~moonshotai/kimi-latest",
         "~deepseek/deepseek-pro-latest",

@@ -456,7 +456,7 @@ class TestDebateCriteriaAndPrivacy:
             two_res = await DebateTool().execute(
                 {
                     "topic": "Auth flow",
-                    "models": ["~openai/gpt-sol-latest", "~google/gemini-pro-latest"],
+                    "models": ["~openai/gpt-sol-latest", "google/gemini-4-carbon"],
                     "rounds": 1,
                     "private_only": True,
                 }

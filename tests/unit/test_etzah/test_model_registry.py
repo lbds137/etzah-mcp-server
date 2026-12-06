@@ -12,7 +12,11 @@ from etzah.discovery.model_registry import (
     get_model_metadata,
     get_recommendations_for_task,
 )
-from etzah.tools.debate import DEFAULT_PANEL, PRIVATE_DEFAULT_PANEL
+from etzah.tools.debate import (
+    DEFAULT_PANEL,
+    PRIVATE_DEFAULT_PANEL,
+    PRIVATE_SYNTHESIS_FALLBACKS,
+)
 
 
 class TestModelClass:
@@ -134,6 +138,19 @@ class TestModelRegistry:
         recommended = [m for models in TASK_RECOMMENDATIONS.values() for m in models]
         curated = [*MODEL_REGISTRY, *recommended, *FREE_TIER_MODELS]
         assert not [m for m in curated if "x-ai/" in m or "grok" in m.lower()]
+
+    def test_google_models_are_gemini_4(self):
+        """Test every Gemini ID we curate or route to private panels is Gemini 4.
+
+        Owner ruling (2026-12-06): Gemini means Gemini 4 only. The Pro/Flash family
+        aliases don't name a generation, so Gemini entries use pinned IDs.
+        """
+        recommended = [m for models in TASK_RECOMMENDATIONS.values() for m in models]
+        panels = [*PRIVATE_DEFAULT_PANEL, *PRIVATE_SYNTHESIS_FALLBACKS]
+        curated = [*MODEL_REGISTRY, *recommended, *FREE_TIER_MODELS, *panels]
+        gemini = [m for m in curated if m.lstrip("~").startswith("google/gemini")]
+        assert gemini, "the guard must see Gemini IDs, or it proves nothing"
+        assert not [m for m in gemini if not m.lstrip("~").startswith("google/gemini-4-")]
 
     def test_google_models_present(self):
         """Test Google models are in registry."""

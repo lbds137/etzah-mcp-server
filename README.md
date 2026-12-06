@@ -157,7 +157,7 @@ ETZAH_DEFAULT_MODEL=~deepseek/deepseek-pro-latest
 
 ### Google Gemini
 ```bash
-ETZAH_DEFAULT_MODEL=~google/gemini-pro-latest
+ETZAH_DEFAULT_MODEL=google/gemini-4-carbon
 ```
 
 ### Qwen (Free)

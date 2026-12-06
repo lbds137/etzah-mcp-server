@@ -1,5 +1,8 @@
 # Carried lows (ride the next PR in the same area)
 
+- `SessionManager._file_lock` `LOCK_WAIT_SECONDS` expiry path has no unit test; hold `LOCK_EX` on a second fd and monkeypatch `LOCK_WAIT_SECONDS` to ~0.1s to assert the warning and best-effort completion (TASK-5 PR, Anthropic Sonnet r2 Low 1; src/etzah/services/session_manager.py + tests/unit/test_etzah/test_session_manager.py).
+- `SessionManager._save_to_disk_locked` corrupt-store backup filename uses 1-second resolution (`%Y%m%dT%H%M%S`), so two unreadable-store events in the same second overwrite the earlier backup; include microseconds or a uniqueness suffix (TASK-5 PR, Anthropic Sonnet r2 Low 2; src/etzah/services/session_manager.py).
+- `SessionManager._save_to_disk_locked`: if backing up an unreadable file succeeds and `os.replace` then fails, `_last_stat` stays stale while `storage_path` is absent, so the next `_sync_from_disk()` resets `self.sessions = {}` (TASK-5 PR, Anthropic Sonnet r2 Low 3; src/etzah/services/session_manager.py).
 - `ModelManager._openrouter_id`'s fallthrough `return cleaned` keeps uppercase on non-GLM/Gemini/Claude vendor IDs (`~OpenAI/GPT-Sol-Latest`), so `debate._canonical` can treat one model as two; lowercase the non-preset part there (TASK-10 PR, Gemini review r2 Low 1; src/etzah/manager.py + tools/debate.py).
 - `~google/gemini-4-carbon`: agy `resolve` drops the `~`, `_openrouter_id` keeps it (OpenRouter has no `~google/gemini-4-*` alias), so the fallback and `_canonical` disagree; drop `~` on pinned (non-`-latest`) Gemini IDs (TASK-10 PR, Gemini review r2 Low 2; src/etzah/manager.py).
 - tests/unit/test_debate_tool.py `test_synth_independence_compares_canonical_ids` docstring says "bare" for `~google/gemini-pro-latest` (TASK-10 PR, Gemini review r2 Low 3).

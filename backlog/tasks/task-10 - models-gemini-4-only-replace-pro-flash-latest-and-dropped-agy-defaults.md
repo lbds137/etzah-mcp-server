@@ -1,9 +1,12 @@
 ---
 id: TASK-10
-title: 'models: Gemini 4 only (replace ~google/gemini-pro/flash-latest and the dropped agy defaults)'
-status: To Do
+title: >-
+  models: Gemini 4 only (replace ~google/gemini-pro/flash-latest and the dropped
+  agy defaults)
+status: In Progress
 assignee: []
 created_date: '2026-12-06T13:00:00Z'
+updated_date: '2026-12-06T13:33:00Z'
 labels:
   - models
 dependencies: []

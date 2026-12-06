@@ -1,13 +1,12 @@
 ---
 id: TASK-5
 title: 'conversations: persist conversation sessions across a reconnect'
-status: Deferred
+status: In Progress
 assignee: []
 created_date: '2026-11-19T21:27:00Z'
-updated_date: '2026-12-06T14:26:00Z'
+updated_date: '2026-12-06T16:52:00Z'
 labels:
   - tools
-  - deferred
 dependencies: []
 priority: low
 ordinal: 5000

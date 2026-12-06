@@ -3,10 +3,10 @@ id: TASK-10
 title: >-
   models: Gemini 4 only (replace ~google/gemini-pro/flash-latest and the dropped
   agy defaults)
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-06T13:00:00Z'
-updated_date: '2026-12-06T13:33:00Z'
+updated_date: '2026-12-06T14:04:00Z'
 labels:
   - models
 dependencies: []
@@ -24,3 +24,9 @@ Stale spots found in this repo (code read 12-06, `7d04fe5`):
 - `src/etzah/discovery/model_registry.py:119,134` and the rankings at ~292-321, `src/etzah/tools/debate.py:26,31` (default and private panels), `src/etzah/manager.py:502-505`: `~google/gemini-pro-latest` / `~google/gemini-flash-latest`. These aliases follow Google's "Pro"/"Flash" families, not Gemini 4 by name; the registry comment says pro-latest = gemini-3.1-pro-preview, while OpenRouter prices the alias at $4/$20 (Gemini 4 pricing). Which model it resolves to now is unverified. Suggested: pinned `google/gemini-4-carbon` / `google/gemini-4-neon` / `google/gemini-4-hydrogen` (Vertex pinning for private mode still applies; all three are served by Google Vertex and AI Studio on OpenRouter, checked 12-06).
 - Docs that echo these ids: deck-platform `agy/skills/convene-council/SKILL.md` (Deck Platform will update it once this lands).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Shipped on branch task10-gemini4 (024b932 + 610953b review fixes + 6306765 carried lows): pinned google/gemini-4-{carbon,neon,hydrogen}; alias + agy mapping; guard test test_google_models_are_gemini_4. Cross-family review r1 BLOCK (7 fixed), r2 PASS (3 lows carried).
+<!-- SECTION:NOTES:END -->

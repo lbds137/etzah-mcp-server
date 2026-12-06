@@ -33,7 +33,7 @@ Since this MCP server is already running, you can use these tools directly:
 All 11 LLM-calling tools (`ask`, `code_review`, `debug`, `refactor`, `explain`, `brainstorm`, `test_cases`, `synthesize_perspectives`, `debate`, `start_conversation`, `continue_conversation`) accept `private_only: true` to restrict execution to local subscription CLIs (`claude`, `agy`) and the 5-vendor OpenRouter allowlist (`anthropic`, `openai` non-oss, `google` Gemini on Vertex, `mistralai`, and Mistral-hosted `z-ai/glm-5.3`, `glm-5.3-flash`, `glm-5.2`, `glm-latest`, `glm-flash-latest`) with `allow_fallbacks=false` and `data_collection=deny`.
 
 ### Conversations
-- `mcp__etzah__start_conversation` / `continue_conversation` - Multi-turn conversation with a model
+- `mcp__etzah__start_conversation` / `continue_conversation` - Multi-turn conversation with a model (sessions persist across reconnects in `~/.claude-mcp-servers/etzah/sessions.json`, mode `0o600` plaintext; set `ETZAH_SESSIONS_FILE=""` to disable)
 - `mcp__etzah__get_conversation_history` / `list_conversations` / `end_conversation`
 
 ### Model Management
@@ -270,6 +270,7 @@ ETZAH_CACHE_TTL=3600                              # Model cache TTL (1 hour)
 ETZAH_TIMEOUT=600000                              # Request timeout (10 min, in ms)
 ETZAH_CLI_TIMEOUT=600                             # CLI provider timeout in seconds (defaults to ETZAH_TIMEOUT=600s; CLI timeouts fail directly without OpenRouter fallback)
 ETZAH_DEBUG=1                                     # Enable debug logging
+ETZAH_SESSIONS_FILE=~/.claude-mcp-servers/etzah/sessions.json  # Conversation persistence file (mode 0600 plaintext, incl. private_only; set empty to disable)
 ETZAH_AGY_CLI=1                                   # Route agy-native Gemini IDs (gemini-4-* (unsuffixed gets -high), gemini-{pro,flash}{,-latest}) via local agy first; set ETZAH_AGY_MODEL_MAP to map other Gemini IDs (e.g. google/gemini-2.5-flash)
 ETZAH_CLAUDE_CLI=1                                # Route explicit Anthropic models via isolated claude -p first (set ETZAH_CLAUDE_MODEL_MAP for custom aliases)
 ```

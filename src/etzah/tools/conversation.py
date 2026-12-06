@@ -1,6 +1,8 @@
 """Tools for multi-turn conversations with AI models."""
 
 import logging
+import os
+from pathlib import Path
 from typing import Any
 
 from .base import (
@@ -13,8 +15,19 @@ from .base import (
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_SESSIONS_FILE = "~/.claude-mcp-servers/etzah/sessions.json"
+
 # Global session manager instance (initialized by server)
 _session_manager = None
+
+
+def _default_sessions_path() -> Path | None:
+    """Resolve the session persistence file from ETZAH_SESSIONS_FILE or default."""
+    raw = os.environ.get("ETZAH_SESSIONS_FILE")
+    if raw is None:
+        return Path(os.path.expanduser(DEFAULT_SESSIONS_FILE))
+    stripped = raw.strip()
+    return Path(os.path.expanduser(stripped)) if stripped else None
 
 
 def get_session_manager():
@@ -23,7 +36,7 @@ def get_session_manager():
     if _session_manager is None:
         from ..services.session_manager import SessionManager
 
-        _session_manager = SessionManager()
+        _session_manager = SessionManager(storage_path=_default_sessions_path())
     return _session_manager
 
 
@@ -218,11 +231,12 @@ class ContinueConversationTool(MCPTool):
                 private_only=private_only,
             )
 
-            turn_count = len(session.turns) // 2
+            updated = session_manager.get_session(session_id) or session
+            turn_count = len(updated.turns) // 2
             result = (
                 f"**Turn {turn_count}** (Session: `{session_id}`)\n\n"
                 f"**You:** {message}\n\n"
-                f"**{session.model}:** {response}\n\n"
+                f"**{updated.model}:** {response}\n\n"
                 f"[Model: {model_used}]"
             )
 

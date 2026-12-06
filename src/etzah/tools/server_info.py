@@ -73,7 +73,7 @@ class ServerInfoTool(MCPTool):
     @staticmethod
     def _conversation_stats() -> dict[str, Any]:
         """How many conversation sessions are open."""
-        return {"active": len(get_session_manager().sessions)}
+        return {"active": get_session_manager().get_stats()["active_sessions"]}
 
     def _get_model_info(self, model_manager) -> dict[str, Any]:
         """Get model manager information."""

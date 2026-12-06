@@ -236,7 +236,9 @@ ls ~/.claude-mcp-servers/etzah/credentials/
 ```
 Then reconnect etzah and run `mcp__etzah__server_info` or
 `mcp__etzah__list_models(limit=5)`. The server log is
-`~/.claude-mcp-servers/etzah/logs/etzah-mcp-server.log`.
+`~/.claude-mcp-servers/etzah/logs/etzah-mcp-server.log` (each tool call writes
+one structured `tool_call {...}` JSON line with `tool`, `model`, `route`,
+`duration_ms`, and `result`).
 
 ### Model Not Available
 Use `list_models` to find available models:

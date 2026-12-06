@@ -2,6 +2,7 @@
 Tests for the main MCP server implementation.
 """
 
+import json
 import logging
 import os
 from unittest.mock import MagicMock, patch
@@ -667,6 +668,52 @@ SPACES_VALUE = value with spaces"""
         assert response["id"] == 7
         assert response["result"]["isError"] is True
         assert "Test error" in response["result"]["content"][0]["text"]
+
+    def test_early_exit_missing_tool_name_emits_one_tool_call_log(self, caplog):
+        """Missing tool_name early exit emits exactly one structured tool_call line."""
+        caplog.set_level(logging.INFO, logger="etzah.core.observability")
+        server = EtzahMCPServer()
+        server.orchestrator = MagicMock()
+
+        response = server.handle_tool_call(21, {})
+        assert response["result"]["isError"] is True
+
+        records = [
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.name == "etzah.core.observability" and rec.getMessage().startswith("tool_call ")
+        ]
+        assert len(records) == 1
+        payload = json.loads(records[0][len("tool_call ") :])
+        assert payload["tool"] == ""
+        assert payload["model"] is None
+        assert payload["route"] == "none"
+        assert payload["result"] == "error"
+        assert payload["error_type"] == "MissingToolName"
+
+    def test_early_exit_missing_orchestrator_emits_one_tool_call_log(self, monkeypatch, caplog):
+        """Missing orchestrator early exit emits exactly one structured tool_call line."""
+        caplog.set_level(logging.INFO, logger="etzah.core.observability")
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        server = EtzahMCPServer()
+        server.orchestrator = None
+
+        with patch.object(EtzahMCPServer, "_load_credentials"):
+            response = server.handle_tool_call(22, {"name": "ask"})
+
+        assert response["result"]["isError"] is True
+        records = [
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.name == "etzah.core.observability" and rec.getMessage().startswith("tool_call ")
+        ]
+        assert len(records) == 1
+        payload = json.loads(records[0][len("tool_call ") :])
+        assert payload["tool"] == "ask"
+        assert payload["model"] is None
+        assert payload["route"] == "none"
+        assert payload["result"] == "error"
+        assert payload["error_type"] == "OrchestratorUnavailable"
 
 
 class TestToolCallProgress:

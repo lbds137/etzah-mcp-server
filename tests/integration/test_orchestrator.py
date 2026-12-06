@@ -1,5 +1,7 @@
 """Integration tests for the orchestrator."""
 
+import json
+import logging
 from typing import Any
 
 import pytest
@@ -248,3 +250,36 @@ class TestConversationOrchestrator:
         assert stats["success_rate"] == 2 / 3
         assert stats["average_execution_time_ms"] == 35 / 3  # (10+20+5)/3
         assert "cache_stats" in stats
+
+    @pytest.mark.asyncio
+    async def test_orchestrator_emits_structured_tool_call_logs(self, setup_orchestrator, caplog):
+        """Live execution, cache hit, and unknown tool each emit one tool_call JSON record."""
+        caplog.set_level(logging.INFO, logger="etzah.core.observability")
+        orchestrator, _, _, _ = setup_orchestrator
+
+        await orchestrator.execute_tool("test_tool", {"param": "v"})
+        await orchestrator.execute_tool("test_tool", {"param": "v"})
+        await orchestrator.execute_tool("missing_tool", {})
+
+        records = [
+            json.loads(rec.getMessage()[len("tool_call ") :])
+            for rec in caplog.records
+            if rec.name == "etzah.core.observability" and rec.getMessage().startswith("tool_call ")
+        ]
+        assert len(records) == 3
+        assert (records[0]["tool"], records[0]["route"], records[0]["result"]) == (
+            "test_tool",
+            "none",
+            "ok",
+        )
+        assert (records[1]["tool"], records[1]["route"], records[1]["result"]) == (
+            "test_tool",
+            "cache",
+            "ok",
+        )
+        assert (
+            records[2]["tool"],
+            records[2]["route"],
+            records[2]["result"],
+            records[2]["error_type"],
+        ) == ("missing_tool", "none", "error", "UnknownTool")

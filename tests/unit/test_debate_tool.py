@@ -408,7 +408,7 @@ class TestDebateCriteriaAndPrivacy:
 
     @pytest.mark.asyncio
     async def test_synth_independence_compares_canonical_ids(self):
-        """A bare Gemini Pro alias that spoke counts as speaking, so the synth is not Gemini."""
+        """A Gemini Pro alias that spoke counts as speaking, so the synth is not Gemini."""
         manager = replying_manager()
         manager.active_model = "~openai/gpt-sol-latest"
         with patch("etzah._server_instance", SimpleNamespace(model_manager=manager)):

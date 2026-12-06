@@ -4,8 +4,10 @@ import logging
 import math
 import os
 import re
+import time
 from typing import Any
 
+from .core.observability import LLMCallRecord, record_llm_call
 from .providers import (
     AgyCliProvider,
     ClaudeCliProvider,
@@ -26,6 +28,12 @@ logger = logging.getLogger(__name__)
 
 
 _CLI_MODEL_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(?:\[[0-9]+[kmKM]\])?$")
+_PRESET_MARKER_RE = re.compile(r"@preset/", re.IGNORECASE)
+
+
+def _elapsed_ms(started: float) -> float:
+    """Return elapsed milliseconds since a time.monotonic() timestamp."""
+    return (time.monotonic() - started) * 1000
 
 
 def _cli_fallback_reason(err: LLMProviderError) -> str:
@@ -262,12 +270,23 @@ class ModelManager:
         when enabled) run first; everything else, and any non-timeout subscription failure,
         falls back once to OpenRouter.
         """
+        started = time.monotonic()
         private_only = bool(kwargs.pop("private_only", False))
         model_to_use = model or self._active_model
         self.total_calls += 1
 
         if "\x00" in prompt or "\x00" in model_to_use:
             self.failed_calls += 1
+            record_llm_call(
+                LLMCallRecord(
+                    model=model_to_use,
+                    route="input-gate",
+                    duration_ms=_elapsed_ms(started),
+                    result="error",
+                    private_only=private_only,
+                    error_type="LLMProviderError",
+                )
+            )
             raise LLMProviderError(
                 "Prompt or model contains invalid NUL byte",
                 provider="input-gate",
@@ -277,6 +296,16 @@ class ModelManager:
 
         if not prompt or not prompt.strip():
             self.failed_calls += 1
+            record_llm_call(
+                LLMCallRecord(
+                    model=model_to_use,
+                    route="input-gate",
+                    duration_ms=_elapsed_ms(started),
+                    result="error",
+                    private_only=private_only,
+                    error_type="LLMProviderError",
+                )
+            )
             raise LLMProviderError(
                 "Prompt must not be empty",
                 provider="input-gate",
@@ -286,6 +315,16 @@ class ModelManager:
 
         if is_excluded_model(model_to_use):
             self.failed_calls += 1
+            record_llm_call(
+                LLMCallRecord(
+                    model=model_to_use,
+                    route="policy-gate",
+                    duration_ms=_elapsed_ms(started),
+                    result="error",
+                    private_only=private_only,
+                    error_type="LLMProviderError",
+                )
+            )
             raise LLMProviderError(
                 f"Model '{model_to_use}' is excluded by policy",
                 provider="policy-gate",
@@ -313,6 +352,16 @@ class ModelManager:
                 agy_model, family="agy"
             ):
                 self.failed_calls += 1
+                record_llm_call(
+                    LLMCallRecord(
+                        model=model_to_use,
+                        route="privacy-gate",
+                        duration_ms=_elapsed_ms(started),
+                        result="error",
+                        private_only=True,
+                        error_type="LLMProviderError",
+                    )
+                )
                 raise LLMProviderError(
                     f"Resolved Antigravity CLI target '{agy_model}' for '{model_to_use}' "
                     "(check ETZAH_AGY_MODEL_MAP) is excluded when private_only=True",
@@ -323,6 +372,16 @@ class ModelManager:
                 claude_model, family="claude"
             ):
                 self.failed_calls += 1
+                record_llm_call(
+                    LLMCallRecord(
+                        model=model_to_use,
+                        route="privacy-gate",
+                        duration_ms=_elapsed_ms(started),
+                        result="error",
+                        private_only=True,
+                        error_type="LLMProviderError",
+                    )
+                )
                 raise LLMProviderError(
                     f"Resolved Claude CLI target '{claude_model}' for '{model_to_use}' "
                     "(check ETZAH_CLAUDE_MODEL_MAP) is excluded when private_only=True",
@@ -335,6 +394,16 @@ class ModelManager:
                 and private_openrouter_providers(or_id) is None
             ):
                 self.failed_calls += 1
+                record_llm_call(
+                    LLMCallRecord(
+                        model=model_to_use,
+                        route="privacy-gate",
+                        duration_ms=_elapsed_ms(started),
+                        result="error",
+                        private_only=True,
+                        error_type="LLMProviderError",
+                    )
+                )
                 raise LLMProviderError(
                     f"Model '{model_to_use}' is excluded when private_only=True",
                     provider="privacy-gate",
@@ -344,7 +413,7 @@ class ModelManager:
         try:
             if zai is not None and zai_model is not None:
                 response, model_used = self._generate_on_plan(
-                    zai, prompt, model_to_use, zai_model, **kwargs
+                    zai, prompt, model_to_use, zai_model, started=started, **kwargs
                 )
             elif agy is not None and agy_model is not None:
                 response, model_used = self._generate_on_cli(
@@ -354,6 +423,7 @@ class ModelManager:
                     prompt,
                     model_to_use,
                     agy_model,
+                    started=started,
                     private_only=private_only,
                     **kwargs,
                 )
@@ -365,16 +435,43 @@ class ModelManager:
                     prompt,
                     model_to_use,
                     claude_model,
+                    started=started,
                     private_only=private_only,
                     **kwargs,
                 )
             else:
                 or_kwargs = dict(kwargs)
-                if private_only:
-                    or_kwargs["extra_body"] = private_openrouter_extra_body(
-                        or_id, or_kwargs.get("extra_body")
+                route = "zai-unavailable->openrouter" if unavailable else "openrouter"
+                is_fallback = bool(unavailable)
+                try:
+                    if private_only:
+                        or_kwargs["extra_body"] = private_openrouter_extra_body(
+                            or_id, or_kwargs.get("extra_body")
+                        )
+                    response = self.provider.generate(prompt, model=or_id, **or_kwargs)
+                except Exception as exc:
+                    record_llm_call(
+                        LLMCallRecord(
+                            model=or_id,
+                            route=route,
+                            duration_ms=_elapsed_ms(started),
+                            result="error",
+                            fallback=is_fallback,
+                            private_only=private_only,
+                            error_type=type(exc).__name__,
+                        )
                     )
-                response = self.provider.generate(prompt, model=or_id, **or_kwargs)
+                    raise
+                record_llm_call(
+                    LLMCallRecord(
+                        model=response.model,
+                        route=route,
+                        duration_ms=_elapsed_ms(started),
+                        result="ok",
+                        fallback=is_fallback,
+                        private_only=private_only,
+                    )
+                )
                 model_used = response.model
                 if unavailable:
                     # A key is set but the plan couldn't be consulted: say so,
@@ -398,6 +495,7 @@ class ModelManager:
         requested: str,
         resolved_model: str,
         *,
+        started: float,
         private_only: bool = False,
         **kwargs: Any,
     ) -> tuple[LLMResponse, str]:
@@ -406,11 +504,22 @@ class ModelManager:
             self.agy_calls += 1
         else:
             self.claude_calls += 1
+        cli_route = f"{stat_prefix}-cli"
         try:
             response = cli_provider.generate(prompt, model=resolved_model, **kwargs)
-            return response, f"{response.model} · {label}"
-        except CLITimeoutError:
+        except CLITimeoutError as e:
             # Never fall back to OpenRouter after a CLI timeout (avoids 2x timeout stalls).
+            record_llm_call(
+                LLMCallRecord(
+                    model=resolved_model,
+                    route=cli_route,
+                    duration_ms=_elapsed_ms(started),
+                    result="error",
+                    fallback=False,
+                    private_only=private_only,
+                    error_type=type(e).__name__,
+                )
+            )
             raise
         except LLMProviderError as cli_error:
             or_id = self._openrouter_id(requested)
@@ -422,6 +531,17 @@ class ModelManager:
                         or_id, or_kwargs.get("extra_body")
                     )
                 except LLMProviderError as gate_error:
+                    record_llm_call(
+                        LLMCallRecord(
+                            model=resolved_model,
+                            route=f"{cli_route}->privacy-gate",
+                            duration_ms=_elapsed_ms(started),
+                            result="error",
+                            fallback=False,
+                            private_only=True,
+                            error_type=type(gate_error).__name__,
+                        )
+                    )
                     raise LLMProviderError(
                         f"{label} failed ({cli_error}); fallback blocked: {gate_error}",
                         provider=cli_provider.name,
@@ -435,17 +555,76 @@ class ModelManager:
                 self.agy_fallbacks += 1
             else:
                 self.claude_fallbacks += 1
+            fallback_route = f"{cli_route}->openrouter"
             try:
                 response = self.provider.generate(prompt, model=or_id, **or_kwargs)
             except LLMProviderError as openrouter_error:
+                record_llm_call(
+                    LLMCallRecord(
+                        model=or_id,
+                        route=fallback_route,
+                        duration_ms=_elapsed_ms(started),
+                        result="error",
+                        fallback=True,
+                        private_only=private_only,
+                        error_type=type(openrouter_error).__name__,
+                    )
+                )
                 raise LLMProviderError(
                     f"{label}: {cli_error}; OpenRouter fallback: {openrouter_error}",
                     provider=cli_provider.name,
                     model=resolved_model,
                     is_retryable=cli_error.is_retryable,
                 ) from openrouter_error
+            except Exception as exc:
+                record_llm_call(
+                    LLMCallRecord(
+                        model=or_id,
+                        route=fallback_route,
+                        duration_ms=_elapsed_ms(started),
+                        result="error",
+                        fallback=True,
+                        private_only=private_only,
+                        error_type=type(exc).__name__,
+                    )
+                )
+                raise
+            record_llm_call(
+                LLMCallRecord(
+                    model=response.model,
+                    route=fallback_route,
+                    duration_ms=_elapsed_ms(started),
+                    result="ok",
+                    fallback=True,
+                    private_only=private_only,
+                )
+            )
             reason = _cli_fallback_reason(cli_error)
             return response, f"{response.model} · OpenRouter ({label} failed: {reason})"
+        except Exception as exc:
+            record_llm_call(
+                LLMCallRecord(
+                    model=resolved_model,
+                    route=cli_route,
+                    duration_ms=_elapsed_ms(started),
+                    result="error",
+                    fallback=False,
+                    private_only=private_only,
+                    error_type=type(exc).__name__,
+                )
+            )
+            raise
+        record_llm_call(
+            LLMCallRecord(
+                model=response.model,
+                route=cli_route,
+                duration_ms=_elapsed_ms(started),
+                result="ok",
+                fallback=False,
+                private_only=private_only,
+            )
+        )
+        return response, f"{response.model} · {label}"
 
     def _generate_on_plan(
         self,
@@ -453,29 +632,82 @@ class ModelManager:
         prompt: str,
         requested: str,
         zai_model: str,
+        *,
+        started: float,
         **kwargs: Any,
     ) -> tuple[LLMResponse, str]:
         """Try the Z.ai plan once, then fall back to OpenRouter once."""
         self.zai_calls += 1
         try:
             response = zai.generate(prompt, model=zai_model, **kwargs)
-            return response, f"{response.model} · Z.ai plan"
         except LLMProviderError as zai_error:
             logger.warning(f"Z.ai plan failed for {zai_model}, retrying on OpenRouter: {zai_error}")
             self.zai_fallbacks += 1
+            or_id = self._openrouter_id(requested)
             try:
-                response = self.provider.generate(
-                    prompt, model=self._openrouter_id(requested), **kwargs
-                )
+                response = self.provider.generate(prompt, model=or_id, **kwargs)
             except LLMProviderError as openrouter_error:
+                record_llm_call(
+                    LLMCallRecord(
+                        model=or_id,
+                        route="zai-plan->openrouter",
+                        duration_ms=_elapsed_ms(started),
+                        result="error",
+                        fallback=True,
+                        error_type=type(openrouter_error).__name__,
+                    )
+                )
                 raise LLMProviderError(
                     f"Z.ai plan: {zai_error}; OpenRouter fallback: {openrouter_error}",
                     provider="zai-coding",
                     model=zai_model,
                     is_retryable=zai_error.is_retryable,
                 ) from openrouter_error
+            except Exception as exc:
+                record_llm_call(
+                    LLMCallRecord(
+                        model=or_id,
+                        route="zai-plan->openrouter",
+                        duration_ms=_elapsed_ms(started),
+                        result="error",
+                        fallback=True,
+                        error_type=type(exc).__name__,
+                    )
+                )
+                raise
+            record_llm_call(
+                LLMCallRecord(
+                    model=response.model,
+                    route="zai-plan->openrouter",
+                    duration_ms=_elapsed_ms(started),
+                    result="ok",
+                    fallback=True,
+                )
+            )
             reason = str(zai_error)[:80]
             return response, f"{response.model} · OpenRouter (Z.ai failed: {reason})"
+        except Exception as exc:
+            record_llm_call(
+                LLMCallRecord(
+                    model=zai_model,
+                    route="zai-plan",
+                    duration_ms=_elapsed_ms(started),
+                    result="error",
+                    fallback=False,
+                    error_type=type(exc).__name__,
+                )
+            )
+            raise
+        record_llm_call(
+            LLMCallRecord(
+                model=response.model,
+                route="zai-plan",
+                duration_ms=_elapsed_ms(started),
+                result="ok",
+                fallback=False,
+            )
+        )
+        return response, f"{response.model} · Z.ai plan"
 
     @staticmethod
     def _strip_agy_effort_suffix(gemini_slug: str) -> str:
@@ -509,10 +741,12 @@ class ModelManager:
             return "google/gemini-4-hydrogen"
         if lowered.startswith("gemini-"):
             slug = ModelManager._strip_agy_effort_suffix(lowered)
-            return f"{'~' if has_tilde else ''}google/{slug}"
+            prefix = "~" if has_tilde and slug.endswith("-latest") else ""
+            return f"{prefix}google/{slug}"
         if lowered.startswith("google/gemini-"):
             slug = ModelManager._strip_agy_effort_suffix(lowered.split("/", 1)[1])
-            return f"{'~' if has_tilde else ''}google/{slug}"
+            prefix = "~" if has_tilde and slug.endswith("-latest") else ""
+            return f"{prefix}google/{slug}"
         if lowered.startswith("claude-"):
             if lowered in ("claude-opus", "claude-opus-latest"):
                 return "~anthropic/claude-opus-latest"
@@ -521,7 +755,10 @@ class ModelManager:
             if lowered in ("claude-sonnet", "claude-sonnet-latest", "claude-latest"):
                 return "~anthropic/claude-sonnet-latest"
             return f"{'~' if has_tilde else ''}anthropic/{lowered}"
-        return cleaned
+        match = _PRESET_MARKER_RE.search(cleaned)
+        if match is not None:
+            return cleaned[: match.start()].lower() + "@preset/" + cleaned[match.end() :]
+        return cleaned.lower()
 
     def list_models(self, force_refresh: bool = False) -> list[ModelInfo]:
         """List available models (excluding globally disallowed vendors).

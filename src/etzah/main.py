@@ -12,6 +12,7 @@ from os import PathLike
 from typing import IO, Any
 
 from . import __version__
+from .core.observability import log_tool_call
 from .core.orchestrator import ConversationOrchestrator
 from .core.registry import ToolRegistry
 from .credentials import load_credentials
@@ -296,12 +297,21 @@ class EtzahMCPServer:
         Returns a result with ``isError: true`` on any failure, per MCP spec.
         Without that flag, clients treat failed tool runs as successful.
         """
+        started = time.monotonic()
         tool_name = params.get("name", "")
         arguments = params.get("arguments", {})
 
         logger.info(f"Executing tool: {tool_name}")
 
         if not tool_name:
+            log_tool_call(
+                tool=str(tool_name) if tool_name is not None else "",
+                model=None,
+                route="none",
+                duration_ms=(time.monotonic() - started) * 1000,
+                result="error",
+                error_type="MissingToolName",
+            )
             return _tool_error(request_id, "Tool name is required")
 
         if not self.orchestrator and (
@@ -317,6 +327,14 @@ class EtzahMCPServer:
             self._initialize_model_manager()
 
         if not self.orchestrator:
+            log_tool_call(
+                tool=str(tool_name),
+                model=None,
+                route="none",
+                duration_ms=(time.monotonic() - started) * 1000,
+                result="error",
+                error_type="OrchestratorUnavailable",
+            )
             if os.getenv("OPENROUTER_API_KEY"):
                 return _tool_error(
                     request_id,

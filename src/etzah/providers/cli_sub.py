@@ -481,12 +481,11 @@ class AgyCliProvider(LLMProvider):
         if slug in ("gemini-flash", "gemini-flash-latest"):
             return self.flash_model
         if any(slug.startswith(prefix) for prefix in _AGY_NATIVE_PREFIXES):
-            raw_slug = model_id.strip().lstrip("~")
-            if raw_slug.lower().startswith("google/"):
-                raw_slug = raw_slug.split("/", 1)[1]
+            if slug == "gemini-4-":
+                return None
             if slug.startswith("gemini-4-") and not slug.endswith(AGY_EFFORT_SUFFIXES):
-                raw_slug += "-high"
-            return raw_slug
+                return f"{slug}-high"
+            return slug
         return None
 
     def is_available(self) -> bool:

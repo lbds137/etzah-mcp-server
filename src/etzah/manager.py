@@ -498,18 +498,20 @@ class ModelManager:
         if lowered.startswith("glm-"):
             if lowered == "glm-latest":
                 return "~z-ai/glm-latest"
-            return f"z-ai/{unprefixed}"
-        # Gemini is Gemini 4 only (owner ruling 2026-12-06): the Pro/Flash aliases map to
-        # pinned Gemini 4 IDs rather than to Google's family aliases.
-        if lowered in ("gemini-pro", "gemini-pro-latest", "google/gemini-pro-latest"):
+            return f"z-ai/{lowered}"
+        # Gemini is Gemini 4 only (the owner's ruling): the Pro/Flash aliases map to
+        # pinned Gemini 4 IDs rather than to Google's family aliases. Matched on the
+        # vendor-stripped slug so bare, google/ and ~ forms all reach the same pin.
+        gemini_slug = lowered.removeprefix("google/")
+        if gemini_slug in ("gemini-pro", "gemini-pro-latest"):
             return "google/gemini-4-carbon"
-        if lowered in ("gemini-flash", "gemini-flash-latest", "google/gemini-flash-latest"):
+        if gemini_slug in ("gemini-flash", "gemini-flash-latest"):
             return "google/gemini-4-hydrogen"
         if lowered.startswith("gemini-"):
-            slug = ModelManager._strip_agy_effort_suffix(unprefixed)
+            slug = ModelManager._strip_agy_effort_suffix(lowered)
             return f"{'~' if has_tilde else ''}google/{slug}"
         if lowered.startswith("google/gemini-"):
-            slug = ModelManager._strip_agy_effort_suffix(unprefixed.split("/", 1)[1])
+            slug = ModelManager._strip_agy_effort_suffix(lowered.split("/", 1)[1])
             return f"{'~' if has_tilde else ''}google/{slug}"
         if lowered.startswith("claude-"):
             if lowered in ("claude-opus", "claude-opus-latest"):
@@ -518,7 +520,7 @@ class ModelManager:
                 return "~anthropic/claude-haiku-latest"
             if lowered in ("claude-sonnet", "claude-sonnet-latest", "claude-latest"):
                 return "~anthropic/claude-sonnet-latest"
-            return f"{'~' if has_tilde else ''}anthropic/{unprefixed}"
+            return f"{'~' if has_tilde else ''}anthropic/{lowered}"
         return cleaned
 
     def list_models(self, force_refresh: bool = False) -> list[ModelInfo]:

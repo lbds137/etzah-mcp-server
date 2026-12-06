@@ -142,15 +142,15 @@ class TestModelRegistry:
     def test_google_models_are_gemini_4(self):
         """Test every Gemini ID we curate or route to private panels is Gemini 4.
 
-        Owner ruling (2026-12-06): Gemini means Gemini 4 only. The Pro/Flash family
+        The owner's ruling: Gemini means Gemini 4 only. The Pro/Flash family
         aliases don't name a generation, so Gemini entries use pinned IDs.
         """
         recommended = [m for models in TASK_RECOMMENDATIONS.values() for m in models]
-        panels = [*PRIVATE_DEFAULT_PANEL, *PRIVATE_SYNTHESIS_FALLBACKS]
+        panels = [*DEFAULT_PANEL, *PRIVATE_DEFAULT_PANEL, *PRIVATE_SYNTHESIS_FALLBACKS]
         curated = [*MODEL_REGISTRY, *recommended, *FREE_TIER_MODELS, *panels]
-        gemini = [m for m in curated if m.lstrip("~").startswith("google/gemini")]
+        gemini = [m for m in curated if "gemini" in m.lower()]
         assert gemini, "the guard must see Gemini IDs, or it proves nothing"
-        assert not [m for m in gemini if not m.lstrip("~").startswith("google/gemini-4-")]
+        assert not [m for m in gemini if not m.startswith("google/gemini-4-")]
 
     def test_google_models_present(self):
         """Test Google models are in registry."""
@@ -190,8 +190,8 @@ class TestModelRegistry:
         assert len(deep_models) >= 1
 
     def test_debate_panels_in_registry(self):
-        """Test every model in DEFAULT_PANEL and PRIVATE_DEFAULT_PANEL is in MODEL_REGISTRY."""
-        for panel in (DEFAULT_PANEL, PRIVATE_DEFAULT_PANEL):
+        """Test every model in the debate panels and synthesis fallbacks is in MODEL_REGISTRY."""
+        for panel in (DEFAULT_PANEL, PRIVATE_DEFAULT_PANEL, PRIVATE_SYNTHESIS_FALLBACKS):
             for model_id in panel:
                 assert model_id in MODEL_REGISTRY, f"{model_id} missing from MODEL_REGISTRY"
 

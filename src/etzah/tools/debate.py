@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from ..manager import ModelManager
 from ..providers.cli_sub import is_excluded_model, is_model_private_allowed
 from .base import (
     PRIVATE_ONLY_DESCRIPTION,
@@ -36,6 +37,11 @@ MAX_DEBATERS = 4
 MAX_CRITERIA = 8
 ERROR_PREVIEW_CHARS = 200
 _MARKDOWN_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$", re.M)
+
+
+def _canonical(model_id: str) -> str:
+    """OpenRouter's ID for a model, so bare, ~ and google/ spellings of one model compare equal."""
+    return ModelManager._openrouter_id(model_id)
 
 
 @dataclass
@@ -272,16 +278,16 @@ class DebateTool(MCPTool):
         speaking: list[Debater], active: Any, *, model_manager: Any = None
     ) -> str | None:
         """Choose an independent privacy-cleared synthesizer when active_model spoke or fails."""
-        speaking_models = {d.model for d in speaking}
+        speaking_models = {_canonical(d.model) for d in speaking}
         if (
             isinstance(active, str)
             and active
             and is_model_private_allowed(active, model_manager)
-            and active not in speaking_models
+            and _canonical(active) not in speaking_models
         ):
             return None
         for candidate in PRIVATE_SYNTHESIS_FALLBACKS:
-            if candidate not in speaking_models:
+            if _canonical(candidate) not in speaking_models:
                 return candidate
         return speaking[0].model
 
@@ -442,7 +448,9 @@ class DebateTool(MCPTool):
                 active_cand = getattr(model_manager, "active_model", None)
                 if isinstance(active_cand, str):
                     judge_model = active_cand
-            if judge_model and any(d.model == judge_model for d in speaking):
+            if judge_model and any(
+                _canonical(d.model) == _canonical(judge_model) for d in speaking
+            ):
                 shared_note = " *(participating model)*"
             sections.append(f"{synth_body}\n\n*[Model: {synthesis.model_used}]{shared_note}*")
         else:

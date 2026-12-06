@@ -539,6 +539,17 @@ class TestModelManagerCliAndPrivacyRouting:
             ModelManager._openrouter_id("google/gemini-4-carbon-high") == "google/gemini-4-carbon"
         )
         assert ModelManager._openrouter_id("gemini-3.8-flash-high") == "google/gemini-3.8-flash"
+        # Round 2: the bare and google/ Pro/Flash spellings pin to Gemini 4 too
+        assert ModelManager._openrouter_id("google/gemini-pro") == "google/gemini-4-carbon"
+        assert ModelManager._openrouter_id("~google/gemini-pro") == "google/gemini-4-carbon"
+        assert ModelManager._openrouter_id("google/gemini-flash") == "google/gemini-4-hydrogen"
+        assert ModelManager._openrouter_id("~google/gemini-flash") == "google/gemini-4-hydrogen"
+        # Returned IDs are lowercase, since OpenRouter's IDs are
+        assert (
+            ModelManager._openrouter_id("Google/Gemini-4-Carbon-HIGH") == "google/gemini-4-carbon"
+        )
+        assert ModelManager._openrouter_id("GLM-5.2") == "z-ai/glm-5.2"
+        assert ModelManager._openrouter_id("~Claude-Sonnet-4-6") == ("~anthropic/claude-sonnet-4-6")
 
     @patch("etzah.manager.ClaudeCliProvider")
     @patch("etzah.manager.OpenRouterProvider")
@@ -689,8 +700,20 @@ class TestModelManagerCliAndPrivacyRouting:
             manager.generate_content(
                 "Sensitive Gemini", model="~google/gemini-pro-latest", private_only=True
             )
+            assert openrouter.generate.call_args[1]["model"] == "google/gemini-4-carbon"
             g_extra = openrouter.generate.call_args[1]["extra_body"]
             assert g_extra["provider"] == {
+                "data_collection": "deny",
+                "only": ["google-vertex"],
+                "allow_fallbacks": False,
+            }
+
+            # Pinned Gemini 4 ID passed directly is pinned to Vertex the same way
+            manager.generate_content(
+                "Sensitive Gemini direct", model="google/gemini-4-carbon", private_only=True
+            )
+            direct_extra = openrouter.generate.call_args[1]["extra_body"]
+            assert direct_extra["provider"] == {
                 "data_collection": "deny",
                 "only": ["google-vertex"],
                 "allow_fallbacks": False,

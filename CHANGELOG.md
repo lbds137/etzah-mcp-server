@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Conversation sessions persist across reconnects and server restarts in `~/.claude-mcp-servers/etzah/sessions.json` (atomic `0600` writes with multi-process file locking; configurable via `ETZAH_SESSIONS_FILE`, set empty to disable; corrupt/unsupported files are backed up before the first overwrite).
+
 ### Changed
 - Gemini is Gemini 4 only: the registry, the private debate panel, the bare and `~google/gemini-*-latest` alias mapping, and the agy defaults now use `google/gemini-4-carbon` / `-neon` / `-hydrogen`; unsuffixed agy Gemini 4 IDs get `-high`, and `gemini-3.8-flash` is no longer agy-native.
 

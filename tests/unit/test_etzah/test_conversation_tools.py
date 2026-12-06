@@ -1,5 +1,10 @@
 """Tests for conversation tools."""
 
+import re
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
 import pytest
 
 from etzah.tools.conversation import (
@@ -8,6 +13,7 @@ from etzah.tools.conversation import (
     GetConversationHistoryTool,
     ListConversationsTool,
     StartConversationTool,
+    _default_sessions_path,
     get_session_manager,
 )
 
@@ -356,3 +362,93 @@ class TestGetConversationHistoryTool:
         assert result.success is True
         assert "History" in result.result
         assert "test-model" in result.result
+
+
+class TestConversationPersistenceAcrossReconnect:
+    """Tests for session path resolution and tool-level persistence across reconnects."""
+
+    def test_default_sessions_path_resolution(self, monkeypatch, tmp_path):
+        """Test _default_sessions_path for unset, custom, and empty ETZAH_SESSIONS_FILE."""
+        monkeypatch.delenv("ETZAH_SESSIONS_FILE", raising=False)
+        assert (
+            _default_sessions_path()
+            == Path.home() / ".claude-mcp-servers" / "etzah" / "sessions.json"
+        )
+
+        custom = tmp_path / "custom-sessions.json"
+        monkeypatch.setenv("ETZAH_SESSIONS_FILE", str(custom))
+        assert _default_sessions_path() == custom
+
+        monkeypatch.setenv("ETZAH_SESSIONS_FILE", "")
+        assert _default_sessions_path() is None
+
+        monkeypatch.setenv("ETZAH_SESSIONS_FILE", "   ")
+        assert _default_sessions_path() is None
+
+    @pytest.mark.asyncio
+    async def test_end_to_end_reconnect_through_conversation_tools(self, monkeypatch, tmp_path):
+        """Test conversations survive a simulated server reconnect via conversation tools."""
+        import etzah.tools.conversation as conv_module
+
+        sessions_file = tmp_path / "sessions.json"
+        monkeypatch.setenv("ETZAH_SESSIONS_FILE", str(sessions_file))
+        conv_module._session_manager = None
+
+        mock_model_manager = Mock()
+        mock_model_manager.generate_content.side_effect = [
+            ("First answer", "openai/gpt-5"),
+            ("Second answer after reconnect", "openai/gpt-5"),
+        ]
+
+        start_tool = StartConversationTool()
+        continue_tool = ContinueConversationTool()
+        list_tool = ListConversationsTool()
+        history_tool = GetConversationHistoryTool()
+        end_tool = EndConversationTool()
+
+        with patch("etzah._server_instance", SimpleNamespace(model_manager=mock_model_manager)):
+            started = await start_tool.execute(
+                {
+                    "model": "~openai/gpt-sol-latest",
+                    "system_prompt": "Be brief.",
+                }
+            )
+            assert started.success is True
+            match = re.search(r"sess_[a-f0-9]+", started.result)
+            assert match is not None
+            session_id = match.group(0)
+
+            turn1 = await continue_tool.execute(
+                {"session_id": session_id, "message": "First question"}
+            )
+            assert turn1.success is True
+            assert "**Turn 1**" in turn1.result
+
+            # Simulate server reconnect by dropping the in-memory singleton
+            conv_module._session_manager = None
+
+            listed = await list_tool.execute({})
+            assert listed.success is True
+            assert session_id in listed.result
+            assert "~openai/gpt-sol-latest" in listed.result
+
+            history = await history_tool.execute({"session_id": session_id})
+            assert history.success is True
+            assert "First question" in history.result
+            assert "First answer" in history.result
+
+            turn2 = await continue_tool.execute(
+                {"session_id": session_id, "message": "Follow-up after reconnect"}
+            )
+            assert turn2.success is True
+            assert "**Turn 2**" in turn2.result
+            assert "Second answer after reconnect" in turn2.result
+
+            ended = await end_tool.execute({"session_id": session_id, "summarize": False})
+            assert ended.success is True
+
+            # Reconnect again and verify the ended session stays gone
+            conv_module._session_manager = None
+            listed_after_end = await list_tool.execute({})
+            assert listed_after_end.success is True
+            assert "No active conversations" in listed_after_end.result

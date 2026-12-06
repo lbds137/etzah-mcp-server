@@ -62,6 +62,7 @@ MCP server entry of your Claude config). It is read before `.env` loads, so a
 ETZAH_DEFAULT_MODEL=~openai/gpt-sol-latest
 ETZAH_CACHE_TTL=3600
 ETZAH_TIMEOUT=600000
+# ETZAH_SESSIONS_FILE=~/.claude-mcp-servers/etzah/sessions.json  # empty disables persistence
 ```
 
 With a Z.ai key set, requests for GLM models the plan carries (`~z-ai/glm-latest`,
@@ -96,6 +97,8 @@ claude mcp add etzah -s user -- ~/.claude-mcp-servers/etzah/.venv/bin/python ~/.
 | `refactor` | Suggest refactorings toward a stated goal |
 
 ### Conversations
+
+Sessions persist across `/mcp -> Reconnect` and server restarts in `~/.claude-mcp-servers/etzah/sessions.json` (stored as mode `0600` plaintext JSON, including `private_only` sessions; set `ETZAH_SESSIONS_FILE=""` to keep conversations in memory only).
 
 | Tool | Description |
 |------|-------------|

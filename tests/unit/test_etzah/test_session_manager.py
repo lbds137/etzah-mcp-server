@@ -1,6 +1,12 @@
 """Tests for SessionManager."""
 
-from datetime import datetime
+import fcntl
+import json
+import logging
+import os
+import stat
+from datetime import datetime, timedelta
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -396,3 +402,388 @@ class TestSessionManager:
         assert stats["max_sessions"] == 10
         assert stats["total_turns"] == 1
         assert stats["max_turns_per_session"] == 25
+
+
+class TestSessionManagerPersistence:
+    """Tests for disk-backed SessionManager persistence, locking, and resilience."""
+
+    def test_round_trip_create_send_end_and_eviction(self, tmp_path):
+        """Test create, send_message, eviction, and end_session persist across restarts."""
+        storage = tmp_path / "sessions.json"
+        mgr1 = SessionManager(max_sessions=2, storage_path=storage)
+
+        sid1 = mgr1.create_session(
+            model="~openai/gpt-sol-latest",
+            system_prompt="You are concise.",
+            metadata={"tag": "alpha", "path": Path("/virtual/example")},
+            private_only=True,
+        )
+        mock_model = Mock()
+        mock_model.generate_content.return_value = ("First reply", "openai/gpt-5")
+        mgr1.send_message(sid1, "Hello persisted", mock_model)
+
+        # Fresh manager simulates a server reconnect
+        mgr2 = SessionManager(max_sessions=2, storage_path=storage)
+        reloaded = mgr2.get_session(sid1)
+        assert reloaded is not None
+        assert reloaded.model == "~openai/gpt-sol-latest"
+        assert reloaded.system_prompt == "You are concise."
+        assert reloaded.metadata == {"tag": "alpha", "path": "/virtual/example"}
+        assert reloaded.private_only is True
+        assert isinstance(reloaded.created_at, datetime)
+        assert isinstance(reloaded.last_activity, datetime)
+        assert [(t.role, t.content) for t in reloaded.turns] == [
+            ("user", "Hello persisted"),
+            ("assistant", "First reply"),
+        ]
+
+        # Eviction at max_sessions=2 persists
+        reloaded.last_activity = datetime.now() - timedelta(minutes=10)
+        sid2 = mgr2.create_session(model="model-2")
+        sid3 = mgr2.create_session(model="model-3")
+
+        mgr3 = SessionManager(max_sessions=2, storage_path=storage)
+        assert mgr3.get_session(sid1) is None
+        assert mgr3.get_session(sid2) is not None
+        assert mgr3.get_session(sid3) is not None
+
+        # end_session removal persists
+        mgr3.end_session(sid2)
+        mgr4 = SessionManager(max_sessions=2, storage_path=storage)
+        assert mgr4.get_session(sid2) is None
+        assert mgr4.get_session(sid3) is not None
+
+    def test_permissions_0o600_and_lazy_file_creation(self, tmp_path):
+        """Test storage file is not created until first write and has 0o600 permissions."""
+        storage = tmp_path / "nested" / "sessions.json"
+        mgr = SessionManager(storage_path=storage)
+
+        assert not storage.exists()
+        assert mgr.list_sessions() == []
+        assert mgr.get_session("sess_missing") is None
+        assert not storage.exists()
+
+        mgr.create_session(model="test-model")
+        assert storage.exists()
+        assert stat.S_IMODE(storage.stat().st_mode) == 0o600
+        assert stat.S_IMODE(Path(f"{storage}.lock").stat().st_mode) == 0o600
+
+    def test_multiprocess_merge_preserves_sessions_across_managers(self, tmp_path):
+        """Test two already-initialized managers merge sessions without clobbering."""
+        storage = tmp_path / "sessions.json"
+        mgr_a = SessionManager(storage_path=storage)
+        mgr_b = SessionManager(storage_path=storage)
+
+        sid1 = mgr_a.create_session(model="model-a")
+        sid2 = mgr_b.create_session(model="model-b")
+
+        # Both exist on disk and in both managers
+        raw = json.loads(storage.read_text(encoding="utf-8"))
+        assert set(raw["sessions"].keys()) == {sid1, sid2}
+
+        assert {s["session_id"] for s in mgr_a.list_sessions()} == {sid1, sid2}
+        assert {s["session_id"] for s in mgr_b.list_sessions()} == {sid1, sid2}
+        assert mgr_a.get_session(sid2) is not None
+        assert mgr_b.get_session(sid1) is not None
+
+    def test_concurrent_send_message_preserves_sibling_session(self, tmp_path):
+        """Test a session created by another manager during generate_content is preserved."""
+        storage = tmp_path / "sessions.json"
+        mgr_a = SessionManager(storage_path=storage)
+        mgr_b = SessionManager(storage_path=storage)
+
+        sid_a = mgr_a.create_session(model="~openai/gpt-sol-latest")
+        created_during_call: list[str] = []
+        lock_path = Path(f"{storage}.lock")
+
+        def fake_generate(prompt, **kwargs):
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+            created_during_call.append(mgr_b.create_session(model="model-sibling"))
+            return ("Answer A", "openai/gpt-5")
+
+        mock_model = Mock()
+        mock_model.generate_content.side_effect = fake_generate
+
+        response, model_used = mgr_a.send_message(sid_a, "Hello A", mock_model)
+
+        assert response == "Answer A"
+        assert model_used == "openai/gpt-5"
+        assert len(created_during_call) == 1
+        sid_b = created_during_call[0]
+
+        mgr_c = SessionManager(storage_path=storage)
+        sess_a = mgr_c.get_session(sid_a)
+        sess_b = mgr_c.get_session(sid_b)
+        assert sess_a is not None
+        assert [(t.role, t.content) for t in sess_a.turns] == [
+            ("user", "Hello A"),
+            ("assistant", "Answer A"),
+        ]
+        assert sess_b is not None
+        assert sess_b.model == "model-sibling"
+
+    def test_failed_generate_leaves_no_stray_turn_but_persists_private_upgrade(self, tmp_path):
+        """Test failed generate_content leaves no user turn on disk, while private_only persists."""
+        storage = tmp_path / "sessions.json"
+        mgr = SessionManager(storage_path=storage)
+        sid = mgr.create_session(model="~openai/gpt-sol-latest", private_only=False)
+
+        mock_model = Mock()
+        mock_model.generate_content.side_effect = RuntimeError("upstream failure")
+
+        with pytest.raises(RuntimeError, match="upstream failure"):
+            mgr.send_message(sid, "Sensitive message", mock_model, private_only=True)
+
+        reloaded = SessionManager(storage_path=storage).get_session(sid)
+        assert reloaded is not None
+        assert reloaded.turns == []
+        assert reloaded.private_only is True
+
+    def test_mark_private_persists_and_rejects_unknown_session(self, tmp_path):
+        """Test mark_private persists private_only=True across reload and rejects missing IDs."""
+        storage = tmp_path / "sessions.json"
+        mgr = SessionManager(storage_path=storage)
+        sid = mgr.create_session(model="~openai/gpt-sol-latest", private_only=False)
+
+        mgr.mark_private(sid)
+        reloaded = SessionManager(storage_path=storage).get_session(sid)
+        assert reloaded is not None
+        assert reloaded.private_only is True
+
+        # Idempotent when already private
+        mgr.mark_private(sid)
+
+        with pytest.raises(ValueError, match="not found"):
+            mgr.mark_private("sess_missing")
+
+    def test_corrupt_and_malformed_storage_resilience(self, tmp_path, caplog):
+        """Test corrupt JSON, wrong root/version, and partial malformed entries do not crash."""
+        storage = tmp_path / "sessions.json"
+
+        # 1. Invalid JSON
+        storage.write_text("{not valid json", encoding="utf-8")
+        with caplog.at_level(logging.WARNING):
+            mgr = SessionManager(storage_path=storage)
+        assert mgr.sessions == {}
+        assert any("Corrupt JSON" in rec.message for rec in caplog.records)
+
+        # 2. Non-dict root
+        caplog.clear()
+        storage.write_text("[]", encoding="utf-8")
+        with caplog.at_level(logging.WARNING):
+            mgr = SessionManager(storage_path=storage)
+        assert mgr.sessions == {}
+        assert any("Invalid session store root" in rec.message for rec in caplog.records)
+
+        # 3. Unsupported version (including bool True != int 1)
+        for bad_version in (99, True):
+            caplog.clear()
+            storage.write_text(
+                json.dumps({"version": bad_version, "sessions": {}}), encoding="utf-8"
+            )
+            with caplog.at_level(logging.WARNING):
+                mgr = SessionManager(storage_path=storage)
+            assert mgr.sessions == {}
+            assert any("Unsupported session store version" in rec.message for rec in caplog.records)
+
+        # 4. Partial malformed entries (including non-bool private_only: "true") alongside valid one
+        caplog.clear()
+        now_iso = datetime.now().isoformat()
+        payload = {
+            "version": 1,
+            "sessions": {
+                "sess_good": {
+                    "session_id": "sess_good",
+                    "model": "~openai/gpt-sol-latest",
+                    "system_prompt": "",
+                    "turns": [{"role": "user", "content": "hi", "timestamp": now_iso}],
+                    "created_at": now_iso,
+                    "last_activity": now_iso,
+                    "metadata": {},
+                    "private_only": False,
+                },
+                "sess_str_priv": {
+                    "session_id": "sess_str_priv",
+                    "model": "~openai/gpt-sol-latest",
+                    "system_prompt": "",
+                    "turns": [],
+                    "created_at": now_iso,
+                    "last_activity": now_iso,
+                    "metadata": {},
+                    "private_only": "true",
+                },
+                "sess_bad_role": {
+                    "session_id": "sess_bad_role",
+                    "model": "~openai/gpt-sol-latest",
+                    "system_prompt": "",
+                    "turns": [{"role": "system", "content": "nope", "timestamp": now_iso}],
+                    "created_at": now_iso,
+                    "last_activity": now_iso,
+                    "metadata": {},
+                    "private_only": False,
+                },
+            },
+        }
+        storage.write_text(json.dumps(payload), encoding="utf-8")
+        with caplog.at_level(logging.WARNING):
+            mgr = SessionManager(storage_path=storage)
+
+        assert list(mgr.sessions.keys()) == ["sess_good"]
+        warnings = "\n".join(rec.message for rec in caplog.records)
+        assert "sess_str_priv" in warnings
+        assert "sess_bad_role" in warnings
+
+    def test_disk_loaded_excluded_model_rejected_by_send_message(self, tmp_path):
+        """Test a disk-loaded session with an excluded xAI/Grok model is rejected on send."""
+        storage = tmp_path / "sessions.json"
+        now_iso = datetime.now().isoformat()
+        payload = {
+            "version": 1,
+            "sessions": {
+                "sess_grok": {
+                    "session_id": "sess_grok",
+                    "model": "x-ai/grok-4",
+                    "system_prompt": "",
+                    "turns": [],
+                    "created_at": now_iso,
+                    "last_activity": now_iso,
+                    "metadata": {},
+                    "private_only": False,
+                }
+            },
+        }
+        storage.write_text(json.dumps(payload), encoding="utf-8")
+
+        mgr = SessionManager(storage_path=storage)
+        mock_model = Mock()
+        with pytest.raises(ValueError, match="excluded by policy"):
+            mgr.send_message("sess_grok", "Hello", mock_model)
+        mock_model.generate_content.assert_not_called()
+
+    def test_timezone_aware_timestamps_normalize_for_sorting_and_eviction(self, tmp_path):
+        """Test timezone-aware ISO timestamps on disk never raise TypeError against naive now()."""
+        storage = tmp_path / "sessions.json"
+        payload = {
+            "version": 1,
+            "sessions": {
+                "sess_tz": {
+                    "session_id": "sess_tz",
+                    "model": "model-tz",
+                    "system_prompt": "",
+                    "turns": [
+                        {
+                            "role": "user",
+                            "content": "UTC turn",
+                            "timestamp": "2026-01-01T00:00:00+00:00",
+                        }
+                    ],
+                    "created_at": "2026-01-01T00:00:00+00:00",
+                    "last_activity": "2026-01-01T00:00:00+00:00",
+                    "metadata": {},
+                    "private_only": False,
+                }
+            },
+        }
+        storage.write_text(json.dumps(payload), encoding="utf-8")
+
+        mgr = SessionManager(max_sessions=2, storage_path=storage)
+        loaded = mgr.get_session("sess_tz")
+        assert loaded is not None
+        assert loaded.created_at.tzinfo is None
+        assert loaded.last_activity.tzinfo is None
+        assert loaded.turns[0].timestamp.tzinfo is None
+
+        # Adding new naive sessions + listing + eviction should not raise TypeError
+        sid2 = mgr.create_session(model="model-2")
+        listed = mgr.list_sessions()
+        assert len(listed) == 2
+
+        sid3 = mgr.create_session(model="model-3")
+        assert mgr.get_session("sess_tz") is None
+        assert mgr.get_session(sid2) is not None
+        assert mgr.get_session(sid3) is not None
+
+    def test_unwritable_storage_path_directory_logs_warning_and_keeps_working_in_memory(
+        self, tmp_path, caplog
+    ):
+        """Test storage_path pointing at an existing directory degrades to in-memory."""
+        dir_path = tmp_path / "as_dir"
+        dir_path.mkdir()
+        with caplog.at_level(logging.WARNING):
+            mgr = SessionManager(storage_path=dir_path)
+            sid = mgr.create_session(model="test-model")
+        assert mgr.get_session(sid) is not None
+        assert any(rec.levelno >= logging.WARNING for rec in caplog.records)
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses directory permission checks")
+    def test_unwritable_parent_dir_logs_warning_and_keeps_working_in_memory(self, tmp_path, caplog):
+        """Test read-only parent directory degrades to in-memory."""
+        ro_parent = tmp_path / "ro_parent"
+        ro_parent.mkdir()
+        ro_parent.chmod(0o500)
+        try:
+            with caplog.at_level(logging.WARNING):
+                mgr = SessionManager(storage_path=ro_parent / "sessions.json")
+                sid = mgr.create_session(model="test-model")
+            assert mgr.get_session(sid) is not None
+            assert any(rec.levelno >= logging.WARNING for rec in caplog.records)
+        finally:
+            ro_parent.chmod(0o700)
+
+    def test_load_truncates_to_max_sessions_keeping_most_recent(self, tmp_path):
+        """Test loading more sessions than max_sessions keeps the most recently active ones."""
+        storage = tmp_path / "sessions.json"
+        base = datetime(2026, 6, 1, 12, 0, 0)
+        sessions_data = {}
+        for idx, sid in enumerate(("sess_oldest", "sess_middle", "sess_newest")):
+            ts = (base + timedelta(minutes=idx * 10)).isoformat()
+            sessions_data[sid] = {
+                "session_id": sid,
+                "model": f"model-{idx}",
+                "system_prompt": "",
+                "turns": [],
+                "created_at": ts,
+                "last_activity": ts,
+                "metadata": {},
+                "private_only": False,
+            }
+        storage.write_text(
+            json.dumps({"version": 1, "sessions": sessions_data}),
+            encoding="utf-8",
+        )
+
+        mgr = SessionManager(max_sessions=2, storage_path=storage)
+
+        assert set(mgr.sessions.keys()) == {"sess_middle", "sess_newest"}
+        assert mgr.get_session("sess_oldest") is None
+        assert mgr.get_session("sess_middle") is not None
+        assert mgr.get_session("sess_newest") is not None
+
+    def test_corrupt_or_newer_version_backed_up_only_on_write(self, tmp_path, caplog):
+        """Test unsupported/corrupt store is untouched on reads and backed up before first write."""
+        storage = tmp_path / "sessions.json"
+        original_content = json.dumps({"version": 99, "sessions": {}})
+        storage.write_text(original_content, encoding="utf-8")
+
+        with caplog.at_level(logging.WARNING):
+            mgr = SessionManager(storage_path=storage)
+            assert mgr.list_sessions() == []
+
+        assert storage.read_text(encoding="utf-8") == original_content
+        assert list(tmp_path.glob("sessions.json.corrupt-*")) == []
+
+        with caplog.at_level(logging.WARNING):
+            sid = mgr.create_session(model="~openai/gpt-sol-latest")
+
+        backups = list(tmp_path.glob("sessions.json.corrupt-*"))
+        assert len(backups) == 1
+        assert backups[0].read_text(encoding="utf-8") == original_content
+
+        persisted = json.loads(storage.read_text(encoding="utf-8"))
+        assert persisted["version"] == 1
+        assert set(persisted["sessions"].keys()) == {sid}

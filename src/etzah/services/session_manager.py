@@ -1,14 +1,39 @@
 """Session manager for multi-turn AI conversations."""
 
+import fcntl
+import json
 import logging
+import os
+import tempfile
+import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from ..providers.cli_sub import is_excluded_model, is_model_private_allowed
 
 logger = logging.getLogger(__name__)
+
+STORAGE_VERSION = 1
+LOCK_WAIT_SECONDS = 5.0
+_VALID_ROLES = frozenset({"user", "assistant"})
+
+
+def _parse_datetime(value: Any) -> datetime | None:
+    """Parse an ISO datetime string, normalizing timezone-aware values to naive local time."""
+    if not isinstance(value, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone().replace(tzinfo=None)
+    return dt
 
 
 @dataclass
@@ -61,10 +86,334 @@ class ConversationSession:
 class SessionManager:
     """Manages multiple conversation sessions."""
 
-    def __init__(self, max_sessions: int = 20, max_turns_per_session: int = 50):
+    def __init__(
+        self,
+        max_sessions: int = 20,
+        max_turns_per_session: int = 50,
+        storage_path: str | Path | None = None,
+    ):
         self.sessions: dict[str, ConversationSession] = {}
         self.max_sessions = max_sessions
         self.max_turns_per_session = max_turns_per_session
+        self.storage_path: Path | None = (
+            Path(storage_path).expanduser() if storage_path is not None else None
+        )
+        self._last_stat: tuple[int, int, int] | None = None
+        self._unreadable_on_disk: bool = False
+        if self.storage_path is not None:
+            self._sync_from_disk()
+
+    def _stat_storage(self) -> tuple[int, int, int] | None:
+        """Return (st_mtime_ns, st_size, st_ino) for the storage file, or None if absent."""
+        if self.storage_path is None:
+            return None
+        try:
+            st = self.storage_path.stat()
+        except FileNotFoundError:
+            return None
+        except OSError as e:
+            logger.warning(f"Could not stat session store {self.storage_path}: {e}")
+            return None
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+    @contextmanager
+    def _file_lock(self, *, exclusive: bool) -> Iterator[None]:
+        """Acquire a cross-process flock on `<storage_path>.lock` (best-effort on OSError)."""
+        if self.storage_path is None:
+            yield
+            return
+        lock_path = Path(f"{self.storage_path}.lock")
+        fd: int | None = None
+        try:
+            self.storage_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            lock_mode = (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB
+            deadline = time.monotonic() + LOCK_WAIT_SECONDS
+            while True:
+                try:
+                    fcntl.flock(fd, lock_mode)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        logger.warning(
+                            f"Timed out waiting {LOCK_WAIT_SECONDS}s for session store lock "
+                            f"{lock_path}; proceeding best-effort"
+                        )
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+                        fd = None
+                        break
+                    time.sleep(0.05)
+        except OSError as e:
+            logger.warning(f"Could not acquire session store lock {lock_path}: {e}")
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                fd = None
+        except BaseException:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            raise
+        try:
+            yield
+        finally:
+            if fd is not None:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+    @staticmethod
+    def _serialize_session(session: ConversationSession) -> dict[str, Any]:
+        """Serialize a ConversationSession to a JSON-compatible dict."""
+        return {
+            "session_id": session.session_id,
+            "model": session.model,
+            "system_prompt": session.system_prompt,
+            "turns": [
+                {
+                    "role": turn.role,
+                    "content": turn.content,
+                    "timestamp": turn.timestamp.isoformat(),
+                }
+                for turn in session.turns
+            ],
+            "created_at": session.created_at.isoformat(),
+            "last_activity": session.last_activity.isoformat(),
+            "metadata": session.metadata,
+            "private_only": session.private_only,
+        }
+
+    def _deserialize_session(self, key: Any, entry: Any) -> ConversationSession | None:
+        """Validate and deserialize a single session entry, returning None on invalid data."""
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            logger.warning(
+                f"Skipping malformed session entry {key!r} in {self.storage_path}: expected object"
+            )
+            return None
+
+        session_id = entry.get("session_id")
+        model = entry.get("model")
+        system_prompt = entry.get("system_prompt")
+        private_only = entry.get("private_only")
+        metadata = entry.get("metadata")
+        raw_turns = entry.get("turns")
+        created_at = _parse_datetime(entry.get("created_at"))
+        last_activity = _parse_datetime(entry.get("last_activity"))
+
+        if (
+            not isinstance(session_id, str)
+            or session_id != key
+            or not isinstance(model, str)
+            or not isinstance(system_prompt, str)
+            or not isinstance(private_only, bool)
+            or not isinstance(metadata, dict)
+            or not isinstance(raw_turns, list)
+            or created_at is None
+            or last_activity is None
+        ):
+            logger.warning(
+                f"Skipping malformed session entry {key!r} in {self.storage_path}: "
+                "invalid session fields"
+            )
+            return None
+
+        turns: list[ConversationTurn] = []
+        for raw_turn in raw_turns:
+            if not isinstance(raw_turn, dict):
+                logger.warning(
+                    f"Skipping malformed session entry {key!r} in {self.storage_path}: "
+                    "invalid turn object"
+                )
+                return None
+            role = raw_turn.get("role")
+            content = raw_turn.get("content")
+            timestamp = _parse_datetime(raw_turn.get("timestamp"))
+            if (
+                not isinstance(role, str)
+                or role not in _VALID_ROLES
+                or not isinstance(content, str)
+                or timestamp is None
+            ):
+                logger.warning(
+                    f"Skipping malformed session entry {key!r} in {self.storage_path}: "
+                    "invalid turn fields"
+                )
+                return None
+            turns.append(ConversationTurn(role=role, content=content, timestamp=timestamp))
+
+        return ConversationSession(
+            session_id=session_id,
+            model=model,
+            system_prompt=system_prompt,
+            turns=turns,
+            created_at=created_at,
+            last_activity=last_activity,
+            metadata=metadata,
+            private_only=private_only,
+        )
+
+    def _load_from_disk_locked(self, current_stat: tuple[int, int, int] | None) -> None:
+        """Load sessions from disk while holding the file lock."""
+        if self.storage_path is None:
+            return
+        if current_stat is None:
+            self.sessions = {}
+            self._last_stat = None
+            self._unreadable_on_disk = False
+            return
+
+        try:
+            raw_text = self.storage_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            self.sessions = {}
+            self._last_stat = None
+            self._unreadable_on_disk = False
+            return
+        except UnicodeDecodeError as e:
+            logger.warning(f"Corrupt encoding in session store {self.storage_path}: {e}")
+            self.sessions = {}
+            self._last_stat = current_stat
+            self._unreadable_on_disk = True
+            return
+        except OSError as e:
+            logger.warning(f"Could not read session store {self.storage_path}: {e}")
+            self._last_stat = current_stat
+            return
+
+        try:
+            data = json.loads(raw_text)
+        except json.JSONDecodeError as e:
+            logger.warning(f"Corrupt JSON in session store {self.storage_path}: {e}")
+            self.sessions = {}
+            self._last_stat = current_stat
+            self._unreadable_on_disk = True
+            return
+
+        if not isinstance(data, dict):
+            logger.warning(f"Invalid session store root in {self.storage_path}: expected object")
+            self.sessions = {}
+            self._last_stat = current_stat
+            self._unreadable_on_disk = True
+            return
+
+        version = data.get("version")
+        if isinstance(version, bool) or version != STORAGE_VERSION:
+            logger.warning(f"Unsupported session store version {version!r} in {self.storage_path}")
+            self.sessions = {}
+            self._last_stat = current_stat
+            self._unreadable_on_disk = True
+            return
+
+        raw_sessions = data.get("sessions")
+        if not isinstance(raw_sessions, dict):
+            logger.warning(f"Invalid 'sessions' field in {self.storage_path}: expected object")
+            self.sessions = {}
+            self._last_stat = current_stat
+            self._unreadable_on_disk = True
+            return
+
+        loaded: dict[str, ConversationSession] = {}
+        for key, entry in raw_sessions.items():
+            session = self._deserialize_session(key, entry)
+            if session is not None:
+                loaded[session.session_id] = session
+
+        if len(loaded) > self.max_sessions:
+            keep = sorted(
+                loaded.items(),
+                key=lambda item: item[1].last_activity,
+                reverse=True,
+            )[: max(0, self.max_sessions)]
+            loaded = dict(keep)
+
+        self.sessions = loaded
+        self._last_stat = current_stat
+        self._unreadable_on_disk = False
+
+    def _reload_if_changed_locked(self) -> None:
+        """Reload from disk if the file stat changed since last sync (caller holds lock)."""
+        if self.storage_path is None:
+            return
+        current_stat = self._stat_storage()
+        if current_stat == self._last_stat:
+            return
+        self._load_from_disk_locked(current_stat)
+
+    def _sync_from_disk(self) -> None:
+        """Reload sessions from disk if the storage file changed since last sync."""
+        if self.storage_path is None:
+            return
+        current_stat = self._stat_storage()
+        if current_stat == self._last_stat:
+            return
+        with self._file_lock(exclusive=False):
+            self._reload_if_changed_locked()
+
+    def _save_to_disk_locked(self) -> None:
+        """Atomically persist all sessions to disk with 0o600 permissions (caller holds lock)."""
+        if self.storage_path is None:
+            return
+        payload = {
+            "version": STORAGE_VERSION,
+            "sessions": {sid: self._serialize_session(sess) for sid, sess in self.sessions.items()},
+        }
+        tmp_path: str | None = None
+        try:
+            serialized = json.dumps(payload, indent=2, default=str) + "\n"
+            self.storage_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd, tmp_path = tempfile.mkstemp(
+                dir=str(self.storage_path.parent),
+                prefix=".sessions.",
+                suffix=".tmp",
+            )
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(serialized)
+                f.flush()
+                os.fsync(f.fileno())
+            if self._unreadable_on_disk and self.storage_path.is_file():
+                backup_path = self.storage_path.with_name(
+                    f"{self.storage_path.name}.corrupt-{datetime.now().strftime('%Y%m%dT%H%M%S')}"
+                )
+                try:
+                    self.storage_path.rename(backup_path)
+                    logger.warning(
+                        f"Backed up unreadable session store {self.storage_path} to {backup_path}"
+                    )
+                except OSError as e:
+                    logger.warning(
+                        f"Could not back up unreadable session store {self.storage_path} "
+                        f"to {backup_path}: {e}"
+                    )
+            os.replace(tmp_path, self.storage_path)
+            tmp_path = None
+            self._unreadable_on_disk = False
+            self._last_stat = self._stat_storage()
+        except (OSError, TypeError, ValueError) as e:
+            logger.warning(f"Could not save sessions to {self.storage_path}: {e}")
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+        except BaseException:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+            raise
 
     def create_session(
         self,
@@ -92,25 +441,43 @@ class SessionManager:
         if private_only and not is_model_private_allowed(model, model_manager):
             raise ValueError(f"Model '{model}' is excluded when private_only=True")
 
-        # Clean up old sessions if at capacity
-        if len(self.sessions) >= self.max_sessions:
-            self._cleanup_oldest_session()
-
         session_id = f"sess_{uuid.uuid4().hex[:12]}"
-        self.sessions[session_id] = ConversationSession(
+        new_session = ConversationSession(
             session_id=session_id,
             model=model,
             system_prompt=system_prompt,
             metadata=metadata or {},
             private_only=private_only,
         )
+
+        with self._file_lock(exclusive=True):
+            self._reload_if_changed_locked()
+            # Clean up old sessions if at capacity
+            while len(self.sessions) >= self.max_sessions and self.sessions:
+                self._cleanup_oldest_session()
+            self.sessions[session_id] = new_session
+            self._save_to_disk_locked()
+
         logger.info(
             f"Created session {session_id} with model {model} (private_only={private_only})"
         )
         return session_id
 
+    def mark_private(self, session_id: str) -> None:
+        """Monotonically upgrade a session to private_only=True and persist it."""
+        with self._file_lock(exclusive=True):
+            self._reload_if_changed_locked()
+            session = self.sessions.get(session_id)
+            if not session:
+                raise ValueError(f"Session {session_id} not found")
+            if session.private_only:
+                return
+            session.private_only = True
+            self._save_to_disk_locked()
+
     def get_session(self, session_id: str) -> ConversationSession | None:
         """Get a session by ID."""
+        self._sync_from_disk()
         return self.sessions.get(session_id)
 
     def send_message(
@@ -135,9 +502,13 @@ class SessionManager:
         Raises:
             ValueError: If session not found, turn limit exceeded, or model disallowed
         """
+        self._sync_from_disk()
         session = self.sessions.get(session_id)
         if not session:
             raise ValueError(f"Session {session_id} not found")
+
+        if is_excluded_model(session.model):
+            raise ValueError(f"Session model '{session.model}' is excluded by policy")
 
         if len(session.turns) >= self.max_turns_per_session:
             raise ValueError(
@@ -149,30 +520,52 @@ class SessionManager:
         if effective_private and not is_model_private_allowed(session.model, model_manager):
             raise ValueError(f"Session model '{session.model}' is excluded when private_only=True")
         if private_only and not session.private_only:
-            session.private_only = True
+            self.mark_private(session_id)
+            session = self.sessions[session_id]
 
-        # Add user message
-        session.add_turn("user", message)
-
-        # Build prompt with history
-        history = session.get_message_history()
+        # Build prompt with history without mutating session before the LLM call
+        history = session.get_message_history() + [{"role": "user", "content": message}]
         prompt = self._format_prompt_with_history(history)
+        user_ts = datetime.now()
 
         call_kwargs: dict[str, Any] = {"model": session.model}
         if effective_private:
             call_kwargs["private_only"] = True
 
-        try:
-            response_text, model_used = model_manager.generate_content(prompt, **call_kwargs)
-        except Exception:
-            # Drop the unanswered message so a retry doesn't send it twice
-            session.turns.pop()
-            raise
+        # Run LLM call outside any file lock
+        response_text, model_used = model_manager.generate_content(prompt, **call_kwargs)
+        now = datetime.now()
 
-        # Add assistant response
-        session.add_turn("assistant", response_text)
+        turn_count: int | None
+        if self.storage_path is not None:
+            with self._file_lock(exclusive=True):
+                self._reload_if_changed_locked()
+                current = self.sessions.get(session_id)
+                if current is not None:
+                    current.private_only = current.private_only or effective_private
+                    current.turns.append(
+                        ConversationTurn(role="user", content=message, timestamp=user_ts)
+                    )
+                    current.turns.append(
+                        ConversationTurn(role="assistant", content=response_text, timestamp=now)
+                    )
+                    current.last_activity = now
+                    self._save_to_disk_locked()
+                    turn_count = len(current.turns) // 2
+                else:
+                    turn_count = None
+        else:
+            session.turns.append(ConversationTurn(role="user", content=message, timestamp=user_ts))
+            session.turns.append(
+                ConversationTurn(role="assistant", content=response_text, timestamp=now)
+            )
+            session.last_activity = now
+            turn_count = len(session.turns) // 2
 
-        logger.info(f"Session {session_id}: Turn {len(session.turns) // 2} completed")
+        if turn_count is not None:
+            logger.info(f"Session {session_id}: Turn {turn_count} completed")
+        else:
+            logger.info(f"Session {session_id}: completed after concurrent removal")
         return response_text, model_used
 
     def _format_prompt_with_history(self, messages: list[dict[str, str]]) -> str:
@@ -192,6 +585,7 @@ class SessionManager:
 
     def list_sessions(self) -> list[dict[str, Any]]:
         """List all active sessions with summaries."""
+        self._sync_from_disk()
         return [
             {
                 "session_id": s.session_id,
@@ -219,6 +613,7 @@ class SessionManager:
         Returns:
             List of message dicts with role and content
         """
+        self._sync_from_disk()
         session = self.sessions.get(session_id)
         if not session:
             raise ValueError(f"Session {session_id} not found")
@@ -239,12 +634,15 @@ class SessionManager:
         Returns:
             Summary string or confirmation message
         """
-        session = self.sessions.get(session_id)
-        if not session:
-            raise ValueError(f"Session {session_id} not found")
+        with self._file_lock(exclusive=True):
+            self._reload_if_changed_locked()
+            session = self.sessions.get(session_id)
+            if not session:
+                raise ValueError(f"Session {session_id} not found")
 
-        summary = session.get_summary() if summarize else f"Session {session_id} ended"
-        del self.sessions[session_id]
+            summary = session.get_summary() if summarize else f"Session {session_id} ended"
+            del self.sessions[session_id]
+            self._save_to_disk_locked()
         logger.info(f"Ended session {session_id}")
         return summary
 
@@ -261,6 +659,7 @@ class SessionManager:
 
     def get_stats(self) -> dict[str, Any]:
         """Get session manager statistics."""
+        self._sync_from_disk()
         total_turns = sum(len(s.turns) for s in self.sessions.values())
         return {
             "active_sessions": len(self.sessions),

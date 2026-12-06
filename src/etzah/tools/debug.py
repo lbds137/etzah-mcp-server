@@ -108,7 +108,8 @@ class DebugTool(MCPTool):
             if session_id:
                 from .conversation import get_session_manager
 
-                session = get_session_manager().get_session(session_id)
+                session_manager = get_session_manager()
+                session = session_manager.get_session(session_id)
                 if session is None:
                     return ToolOutput(
                         success=False,
@@ -131,7 +132,7 @@ class DebugTool(MCPTool):
                         ),
                     )
                 if private_only and not session.private_only:
-                    session.private_only = True
+                    session_manager.mark_private(session_id)
                 private_only = effective_private
                 if not model_override and session.model:
                     model_override = session.model

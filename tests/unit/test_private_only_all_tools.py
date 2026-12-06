@@ -285,3 +285,59 @@ class TestPrivateOnlyAcrossAllTools:
             assert dbg.success is True
             assert mgr.generate_content.call_args[1].get("model") == "custom-gemini-alias"
             assert mgr.generate_content.call_args[1].get("private_only") is True
+
+    @pytest.mark.asyncio
+    async def test_debug_private_only_upgrade_persists_across_reconnect(
+        self, monkeypatch, tmp_path
+    ):
+        """Monotonic private_only=True upgrade from debug survives a reconnect."""
+        import etzah.tools.conversation as conv_module
+
+        sessions_file = tmp_path / "sessions.json"
+        monkeypatch.setenv("ETZAH_SESSIONS_FILE", str(sessions_file))
+        conv_module._session_manager = None
+
+        orchestrator, mgr = _make_orchestrator()
+
+        with patch("etzah._server_instance", SimpleNamespace(model_manager=mgr)):
+            started = await orchestrator.execute_tool(
+                "start_conversation",
+                {"model": "~openai/gpt-sol-latest"},
+            )
+            assert started.success is True
+            sess_id = next(iter(conv_module.get_session_manager().sessions.keys()))
+
+            upgraded = await orchestrator.execute_tool(
+                "debug",
+                {
+                    "error_message": "ValueError: sensitive",
+                    "code_context": "parse(secret)",
+                    "session_id": sess_id,
+                    "private_only": True,
+                },
+            )
+            assert upgraded.success is True
+            assert mgr.generate_content.call_args[1].get("private_only") is True
+
+            # Simulate server reconnect
+            conv_module._session_manager = None
+            mgr.generate_content.reset_mock()
+
+            cont = await orchestrator.execute_tool(
+                "continue_conversation",
+                {"session_id": sess_id, "message": "After reconnect without flag"},
+            )
+            assert cont.success is True
+            assert mgr.generate_content.call_args[1].get("private_only") is True
+
+            mgr.generate_content.reset_mock()
+            dbg_after = await orchestrator.execute_tool(
+                "debug",
+                {
+                    "error_message": "KeyError: follow-up",
+                    "code_context": "d['k']",
+                    "session_id": sess_id,
+                },
+            )
+            assert dbg_after.success is True
+            assert mgr.generate_content.call_args[1].get("private_only") is True

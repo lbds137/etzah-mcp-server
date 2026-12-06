@@ -128,7 +128,8 @@ class TestPrivacyAllowlistAndPolicyGate:
             ("~openai/gpt-sol-latest", ["openai"]),
             ("openai/gpt-5", ["openai"]),
             ("~google/gemini-pro-latest", ["google-vertex"]),
-            ("gemini-4-argon-high", ["google-vertex"]),
+            ("gemini-4-carbon-high", ["google-vertex"]),
+            ("google/gemini-4-carbon", ["google-vertex"]),
             ("mistralai/mistral-medium-3-5", ["mistral"]),
             ("anthropic/claude-sonnet-4-6", ["anthropic"]),
             ("claude-opus", ["anthropic"]),
@@ -225,7 +226,7 @@ class TestEnvAllowlistAndQuotaGate:
             ),
             patch.dict("os.environ", {"OPENROUTER_API_KEY": "secret-or-key"}),
         ):
-            _check_quota_gate("quota-ok --check", "agy-cli", "gemini-4-argon-high")
+            _check_quota_gate("quota-ok --check", "agy-cli", "gemini-4-carbon-high")
 
         assert captured["cmd"] == ["quota-ok", "--check"]
         assert captured["kwargs"]["stdin"] is subprocess.DEVNULL
@@ -247,7 +248,7 @@ class TestEnvAllowlistAndQuotaGate:
             side_effect=_mock_popen_factory(side_effect=FileNotFoundError("no such binary")),
         ):
             with pytest.raises(LLMProviderError) as exc_info:
-                _check_quota_gate("missing-gate-bin", "agy-cli", "gemini-4-argon-high")
+                _check_quota_gate("missing-gate-bin", "agy-cli", "gemini-4-carbon-high")
         assert "quota command not found" in str(exc_info.value)
 
 
@@ -258,8 +259,8 @@ class TestAgyCliProvider:
         with patch.dict("os.environ", {"ETZAH_AGY_CLI": "1"}, clear=True):
             assert AgyCliProvider.is_enabled() is True
             provider = AgyCliProvider()
-            assert provider.pro_model == "gemini-4-argon-high"
-            assert provider.flash_model == "gemini-3.8-flash-high"
+            assert provider.pro_model == "gemini-4-carbon-high"
+            assert provider.flash_model == "gemini-4-hydrogen-high"
         with patch.dict("os.environ", {"ETZAH_AGY_CLI": "0"}):
             assert AgyCliProvider.is_enabled() is False
 
@@ -269,7 +270,7 @@ class TestAgyCliProvider:
             {
                 "ETZAH_AGY_PRO_MODEL": "gemini-pro-sub",
                 "ETZAH_AGY_FLASH_MODEL": "gemini-flash-sub",
-                "ETZAH_AGY_MODEL_MAP": "google/gemini-custom=gemini-4-argon-low",
+                "ETZAH_AGY_MODEL_MAP": "google/gemini-custom=gemini-4-carbon-low",
             },
         ):
             provider = AgyCliProvider()
@@ -278,9 +279,13 @@ class TestAgyCliProvider:
         assert provider.resolve("gemini-pro") == "gemini-pro-sub"
         assert provider.resolve("~google/gemini-flash-latest") == "gemini-flash-sub"
         assert provider.resolve("gemini-flash") == "gemini-flash-sub"
-        assert provider.resolve("google/gemini-4-argon-high") == "gemini-4-argon-high"
-        assert provider.resolve("gemini-3.8-flash-high") == "gemini-3.8-flash-high"
-        assert provider.resolve("google/gemini-custom") == "gemini-4-argon-low"
+        assert provider.resolve("google/gemini-4-carbon-high") == "gemini-4-carbon-high"
+        # Unsuffixed Gemini 4 names get -high (agy has no unsuffixed Gemini 4 slugs)
+        assert provider.resolve("google/gemini-4-carbon") == "gemini-4-carbon-high"
+        assert provider.resolve("gemini-4-neon-low") == "gemini-4-neon-low"
+        # agy dropped gemini-3.8-flash: such IDs go to OpenRouter instead
+        assert provider.resolve("gemini-3.8-flash-high") is None
+        assert provider.resolve("google/gemini-custom") == "gemini-4-carbon-low"
         # Unknown/older Gemini versions and Gemma are NOT silently substituted
         assert provider.resolve("google/gemini-2.5-flash") is None
         assert provider.resolve("google/gemma-4-31b-it") is None
@@ -295,14 +300,14 @@ class TestAgyCliProvider:
         with pytest.raises(ModelNotFoundError):
             provider.generate("Hello", model="--injected-flag")
         with pytest.raises(LLMProviderError) as nul_exc:
-            provider.generate("bad\x00prompt", model="gemini-4-argon-high")
+            provider.generate("bad\x00prompt", model="gemini-4-carbon-high")
         assert "NUL byte" in str(nul_exc.value)
         for blank in ("", "   \n\t"):
             with pytest.raises(LLMProviderError, match="Prompt must not be empty"):
-                provider.generate(blank, model="gemini-4-argon-high")
+                provider.generate(blank, model="gemini-4-carbon-high")
         with patch("etzah.providers.cli_sub.shutil.which", return_value=None):
             with pytest.raises(AuthenticationError):
-                provider.generate("Hello", model="gemini-4-argon-high")
+                provider.generate("Hello", model="gemini-4-carbon-high")
 
     @patch("etzah.providers.cli_sub.shutil.which", return_value="/usr/local/bin/agy")
     def test_generate_large_prompt_via_stdin_and_strict_lockdown(self, _mock_which):
@@ -310,7 +315,7 @@ class TestAgyCliProvider:
         payload = {
             "status": "SUCCESS",
             "response": "Structured Gemini answer",
-            "model": "gemini-4-argon-high",
+            "model": "gemini-4-carbon-high",
             "finished_reason": "stop",
             "conversation_id": "conv-123",
         }
@@ -327,10 +332,10 @@ class TestAgyCliProvider:
             ),
         ):
             provider = AgyCliProvider(timeout=90.0, quota_cmd="")
-            resp = provider.generate(large_prompt, model="gemini-4-argon-high")
+            resp = provider.generate(large_prompt, model="gemini-4-carbon-high")
 
         assert resp.content == "Structured Gemini answer"
-        assert resp.model == "google/gemini-4-argon-high"
+        assert resp.model == "google/gemini-4-carbon-high"
         # Prompt goes over stdin, never argv; exact headless argv is pinned
         assert captured["stdin_text"] == large_prompt
         assert all(len(arg) < 1024 for arg in captured["cmd"])
@@ -342,7 +347,7 @@ class TestAgyCliProvider:
             "--output-format",
             "json",
             "--model",
-            "gemini-4-argon-high",
+            "gemini-4-carbon-high",
             "--sandbox",
             "--settings",
             settings_arg,
@@ -382,7 +387,7 @@ class TestAgyCliProvider:
         ):
             provider = AgyCliProvider(timeout=30.0, quota_cmd="")
             with pytest.raises(CLITimeoutError) as exc_info:
-                provider.generate("Slow prompt", model="gemini-4-argon-high")
+                provider.generate("Slow prompt", model="gemini-4-carbon-high")
 
         assert exc_info.value.is_retryable is False
         mock_killpg.assert_called_once_with(42424, signal.SIGKILL)
@@ -396,7 +401,7 @@ class TestAgyCliProvider:
         mock_killpg.reset_mock()
         with patch("etzah.providers.cli_sub.subprocess.Popen", return_value=stuck_proc):
             with pytest.raises(CLITimeoutError):
-                provider.generate("Stuck grandchild", model="gemini-4-argon-high")
+                provider.generate("Stuck grandchild", model="gemini-4-carbon-high")
         mock_killpg.assert_called_once_with(53535, signal.SIGKILL)
         stuck_proc.stdin.close.assert_called_once()
         stuck_proc.stdout.close.assert_called_once()
@@ -418,7 +423,7 @@ class TestAgyCliProvider:
             ),
         ):
             with pytest.raises(CLITimeoutError):
-                provider.generate("Slow", model="gemini-4-argon-high")
+                provider.generate("Slow", model="gemini-4-carbon-high")
 
         # denied_actions -> LLMProviderError
         with patch(
@@ -432,7 +437,7 @@ class TestAgyCliProvider:
             ),
         ):
             with pytest.raises(LLMProviderError, match="denied tool action"):
-                provider.generate("Prompt", model="gemini-4-argon-high")
+                provider.generate("Prompt", model="gemini-4-carbon-high")
 
         # empty stdout
         with patch(
@@ -440,7 +445,7 @@ class TestAgyCliProvider:
             side_effect=_mock_popen_factory(1, "   ", "boom"),
         ):
             with pytest.raises(LLMProviderError, match="empty output"):
-                provider.generate("Prompt", model="gemini-4-argon-high")
+                provider.generate("Prompt", model="gemini-4-carbon-high")
 
         # non-JSON stdout
         with patch(
@@ -448,7 +453,7 @@ class TestAgyCliProvider:
             side_effect=_mock_popen_factory(0, "not-json-at-all", ""),
         ):
             with pytest.raises(LLMProviderError, match="non-JSON output"):
-                provider.generate("Prompt", model="gemini-4-argon-high")
+                provider.generate("Prompt", model="gemini-4-carbon-high")
 
 
 class TestClaudeCliProvider:

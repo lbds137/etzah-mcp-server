@@ -187,7 +187,7 @@ class RecommendModelTool(MCPTool):
                 ),
                 TaskType.REASONING: (
                     "\n💡 **Tip**: GPT-6 Astra reports 96.1% on GPQA Diamond (vendor figure); "
-                    "Gemini 3.1 Pro scores 95.5%."
+                    "Gemini 4 Carbon is not yet scored there."
                 ),
                 TaskType.CREATIVE: (
                     "\n💡 **Tip**: Kimi K3 ranks #2 on EQ-Bench creative writing, "

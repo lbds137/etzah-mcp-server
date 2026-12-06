@@ -76,9 +76,12 @@ _ALLOWED_CHILD_ENV_KEYS = frozenset(
 # Antigravity CLI model prefixes actually served by the subscription CLI (`agy models`).
 _AGY_NATIVE_PREFIXES = (
     "gemini-4-",
-    "gemini-3.8-flash",
     "gemini-pro-orchestrator",
 )
+
+# Antigravity CLI effort suffixes. Its Gemini 4 names all carry one; an unsuffixed
+# Gemini 4 slug gets `-high` (see `AgyCliProvider.resolve`).
+AGY_EFFORT_SUFFIXES = ("-xhigh", "-high", "-medium", "-low")
 
 # Exhaustive tool denylist for headless `agy` calls so Etzah calls remain text-in/text-out.
 _AGY_DENIED_TOOLS = [
@@ -439,8 +442,8 @@ class AgyCliProvider(LLMProvider):
             if quota_cmd is not None
             else (os.getenv("ETZAH_AGY_QUOTA_CMD") or os.getenv("ETZAH_QUOTA_CMD"))
         )
-        self.pro_model = (os.getenv("ETZAH_AGY_PRO_MODEL") or "gemini-4-argon-high").strip()
-        self.flash_model = (os.getenv("ETZAH_AGY_FLASH_MODEL") or "gemini-3.8-flash-high").strip()
+        self.pro_model = (os.getenv("ETZAH_AGY_PRO_MODEL") or "gemini-4-carbon-high").strip()
+        self.flash_model = (os.getenv("ETZAH_AGY_FLASH_MODEL") or "gemini-4-hydrogen-high").strip()
         self.custom_map = _parse_model_map(os.getenv("ETZAH_AGY_MODEL_MAP"))
 
     @property
@@ -481,6 +484,8 @@ class AgyCliProvider(LLMProvider):
             raw_slug = model_id.strip().lstrip("~")
             if raw_slug.lower().startswith("google/"):
                 raw_slug = raw_slug.split("/", 1)[1]
+            if slug.startswith("gemini-4-") and not slug.endswith(AGY_EFFORT_SUFFIXES):
+                raw_slug += "-high"
             return raw_slug
         return None
 

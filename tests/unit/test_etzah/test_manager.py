@@ -519,17 +519,25 @@ class TestModelManagerCliAndPrivacyRouting:
         openrouter.generate.return_value = self.response("google/gemini-2.5-pro")
         _, fallback_used = manager.generate_content("Hi", model="gemini-pro-latest")
 
-        openrouter.generate.assert_called_once_with("Hi", model="~google/gemini-pro-latest")
+        # Gemini is Gemini 4 only: the bare Pro alias falls back to the pinned Gemini 4 ID
+        openrouter.generate.assert_called_once_with("Hi", model="google/gemini-4-carbon")
         assert "OpenRouter (Antigravity CLI failed:" in fallback_used
         assert manager.get_stats()["agy_fallbacks"] == 1
 
         # Verify tilde-prefixed bare alias and agy effort suffix normalize cleanly on fallback
-        assert ModelManager._openrouter_id("~gemini-pro-latest") == "~google/gemini-pro-latest"
+        assert ModelManager._openrouter_id("~gemini-pro-latest") == "google/gemini-4-carbon"
+        assert ModelManager._openrouter_id("~google/gemini-pro-latest") == "google/gemini-4-carbon"
+        assert ModelManager._openrouter_id("gemini-flash") == "google/gemini-4-hydrogen"
+        assert ModelManager._openrouter_id("~google/gemini-flash-latest") == (
+            "google/gemini-4-hydrogen"
+        )
         assert (
             ModelManager._openrouter_id("~claude-sonnet-latest")
             == "~anthropic/claude-sonnet-latest"
         )
-        assert ModelManager._openrouter_id("google/gemini-4-argon-high") == "google/gemini-4-argon"
+        assert (
+            ModelManager._openrouter_id("google/gemini-4-carbon-high") == "google/gemini-4-carbon"
+        )
         assert ModelManager._openrouter_id("gemini-3.8-flash-high") == "google/gemini-3.8-flash"
 
     @patch("etzah.manager.ClaudeCliProvider")
@@ -571,7 +579,7 @@ class TestModelManagerCliAndPrivacyRouting:
         agy_class.is_enabled.return_value = True
         agy = agy_class.return_value
         agy.name = "agy-cli"
-        agy.resolve.side_effect = lambda m: "gemini-4-argon-high" if "gemini" in m else None
+        agy.resolve.side_effect = lambda m: "gemini-4-carbon-high" if "gemini" in m else None
         agy.generate.side_effect = CLITimeoutError("CLI timed out after 600s", "agy-cli")
 
         openrouter = openrouter_class.return_value
@@ -722,10 +730,10 @@ class TestModelManagerCliAndPrivacyRouting:
         assert manager._is_private_cli_target("claude-opus-4-6[1m]", family="claude") is True
         assert manager._is_private_cli_target("fable", family="claude") is True
 
-        # 2) Custom CLI map resolving to a private CLI target (gemini-4-argon-high) from an
+        # 2) Custom CLI map resolving to a private CLI target (gemini-4-carbon-high) from an
         # unlisted requested alias ("custom-gemini"): if CLI fails, OpenRouter fallback is
         # re-checked by private_openrouter_extra_body("custom-gemini") and blocked!
-        agy.resolve.side_effect = lambda m: "gemini-4-argon-high" if m == "custom-gemini" else None
+        agy.resolve.side_effect = lambda m: "gemini-4-carbon-high" if m == "custom-gemini" else None
         assert manager.is_private_allowed_model("custom-gemini") is True
         agy.generate.side_effect = RateLimitError("quota exhausted")
         with pytest.raises(LLMProviderError) as fb_exc:

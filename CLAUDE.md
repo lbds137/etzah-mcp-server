@@ -270,7 +270,7 @@ ETZAH_CACHE_TTL=3600                              # Model cache TTL (1 hour)
 ETZAH_TIMEOUT=600000                              # Request timeout (10 min, in ms)
 ETZAH_CLI_TIMEOUT=600                             # CLI provider timeout in seconds (defaults to ETZAH_TIMEOUT=600s; CLI timeouts fail directly without OpenRouter fallback)
 ETZAH_DEBUG=1                                     # Enable debug logging
-ETZAH_AGY_CLI=1                                   # Route agy-native Gemini IDs (gemini-4-*, gemini-3.8-flash*, gemini-{pro,flash}{,-latest}) via local agy first; set ETZAH_AGY_MODEL_MAP to map other Gemini IDs (e.g. google/gemini-2.5-flash)
+ETZAH_AGY_CLI=1                                   # Route agy-native Gemini IDs (gemini-4-* (unsuffixed gets -high), gemini-{pro,flash}{,-latest}) via local agy first; set ETZAH_AGY_MODEL_MAP to map other Gemini IDs (e.g. google/gemini-2.5-flash)
 ETZAH_CLAUDE_CLI=1                                # Route explicit Anthropic models via isolated claude -p first (set ETZAH_CLAUDE_MODEL_MAP for custom aliases)
 ```
 
@@ -282,7 +282,7 @@ ETZAH_CLAUDE_CLI=1                                # Route explicit Anthropic mod
    `src/etzah/discovery/model_registry.py`. It leaves out Anthropic models on purpose:
    Claude Code can spawn its own Claude agents, so etzah is for other families.
    `make check-models` lists registry IDs that OpenRouter has dropped.
-   When refreshing the registry, rank OpenAI, Google, DeepSeek, Kimi, GLM, Qwen, MiniMax and Mistral, and give the Chinese open-weight families (GLM, Kimi, Qwen, DeepSeek, MiniMax) full entries, not free-tier footnotes: the owner leans on them across her projects. Never propose a Claude default; `test_no_anthropic_models` enforces the exclusion, and an explicit `model="~anthropic/..."` override still works. Never add xAI/Grok anywhere (registry, recommendations, docs): the owner's ethical line, not reopened by benchmarks; `test_no_xai_models` guards the curated model IDs (registry, recommendations, free tier), and docs rely on review. Prefer OpenRouter's floating `~vendor/family-latest` aliases so entries don't go stale. The default stays `~openai/gpt-sol-latest` by the owner's choice; GLM on the Z.ai plan is close to free (her plan use peaks around 60% a week).
+   When refreshing the registry, rank OpenAI, Google, DeepSeek, Kimi, GLM, Qwen, MiniMax and Mistral, and give the Chinese open-weight families (GLM, Kimi, Qwen, DeepSeek, MiniMax) full entries, not free-tier footnotes: the owner leans on them across her projects. Never propose a Claude default; `test_no_anthropic_models` enforces the exclusion, and an explicit `model="~anthropic/..."` override still works. Never add xAI/Grok anywhere (registry, recommendations, docs): the owner's ethical line, not reopened by benchmarks; `test_no_xai_models` guards the curated model IDs (registry, recommendations, free tier), and docs rely on review. Prefer OpenRouter's floating `~vendor/family-latest` aliases so entries don't go stale. Gemini is the exception: the owner's ruling (2026-12-06) is Gemini 4 only, and the Pro/Flash aliases don't name a generation, so Gemini entries use the pinned `google/gemini-4-*` IDs; `test_google_models_are_gemini_4` enforces it. The default stays `~openai/gpt-sol-latest` by the owner's choice; GLM on the Z.ai plan is close to free (her plan use peaks around 60% a week).
 
 ## Testing Guidelines
 

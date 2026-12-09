@@ -481,7 +481,12 @@ class AgyCliProvider(LLMProvider):
         if slug in ("gemini-flash", "gemini-flash-latest"):
             return self.flash_model
         if any(slug.startswith(prefix) for prefix in _AGY_NATIVE_PREFIXES):
-            if slug == "gemini-4-":
+            stem = slug
+            for suffix in AGY_EFFORT_SUFFIXES:
+                if slug.endswith(suffix):
+                    stem = slug[: -len(suffix)]
+                    break
+            if stem in ("gemini-4", "gemini-4-"):
                 return None
             if slug.startswith("gemini-4-") and not slug.endswith(AGY_EFFORT_SUFFIXES):
                 return f"{slug}-high"

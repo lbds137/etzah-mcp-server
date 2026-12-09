@@ -296,6 +296,10 @@ class TestAgyCliProvider:
         assert provider.resolve("Google/Gemini-4-Carbon") == "gemini-4-carbon-high"
         assert provider.resolve("GEMINI-4-CARBON-HIGH") == "gemini-4-carbon-high"
         assert provider.resolve("google/gemini-4-") is None
+        # An effort suffix with no model stem is not a model
+        assert provider.resolve("gemini-4-high") is None
+        assert provider.resolve("google/gemini-4-high") is None
+        assert provider.resolve("gemini-4--high") is None
 
     def test_generate_missing_dash_nul_and_missing_binary(self):
         provider = AgyCliProvider(binary="nonexistent-agy-bin")

@@ -777,6 +777,24 @@ class TestSessionManagerPersistence:
         assert mgr.get_session("sess_middle") is not None
         assert mgr.get_session("sess_newest") is not None
 
+    def test_replace_failure_after_backup_keeps_sessions_in_memory(self, tmp_path, monkeypatch):
+        """If os.replace fails after the corrupt store is backed up, sessions stay in memory."""
+        storage = tmp_path / "sessions.json"
+        storage.write_text(json.dumps({"version": 99, "sessions": {}}), encoding="utf-8")
+        mgr = SessionManager(storage_path=storage)
+        assert mgr.list_sessions() == []
+
+        def failing_replace(src, dst):
+            raise OSError("simulated replace failure")
+
+        monkeypatch.setattr("etzah.services.session_manager.os.replace", failing_replace)
+        sid = mgr.create_session(model="~openai/gpt-sol-latest")
+        monkeypatch.undo()
+
+        assert list(tmp_path.glob("sessions.json.corrupt-*"))
+        assert not storage.exists()
+        assert mgr.get_session(sid) is not None
+
     def test_corrupt_or_newer_version_backed_up_only_on_write(self, tmp_path, caplog):
         """Test unsupported/corrupt store is untouched on reads and backed up before first write."""
         storage = tmp_path / "sessions.json"

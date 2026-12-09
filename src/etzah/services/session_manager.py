@@ -402,6 +402,8 @@ class SessionManager:
             self._last_stat = self._stat_storage()
         except (OSError, TypeError, ValueError) as e:
             logger.warning(f"Could not save sessions to {self.storage_path}: {e}")
+            if not self.storage_path.exists():
+                self._last_stat = None
             if tmp_path is not None:
                 try:
                     os.unlink(tmp_path)

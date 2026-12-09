@@ -735,6 +735,19 @@ class TestSessionManagerPersistence:
         finally:
             ro_parent.chmod(0o700)
 
+    def test_two_unreadable_backups_in_one_second_both_survive(self, tmp_path):
+        """Two corrupt-store backups written in the same second must not overwrite each other."""
+        storage = tmp_path / "sessions.json"
+        bodies = ['{"version": 99, "sessions": {}}', '{"version": 98, "sessions": {}}']
+        for body in bodies:
+            storage.write_text(body, encoding="utf-8")
+            mgr = SessionManager(storage_path=storage)
+            mgr.create_session(model="~openai/gpt-sol-latest")
+
+        backups = list(tmp_path.glob("sessions.json.corrupt-*"))
+        assert len(backups) == 2
+        assert {b.read_text(encoding="utf-8") for b in backups} == set(bodies)
+
     def test_load_truncates_to_max_sessions_keeping_most_recent(self, tmp_path):
         """Test loading more sessions than max_sessions keeps the most recently active ones."""
         storage = tmp_path / "sessions.json"

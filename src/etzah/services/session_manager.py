@@ -384,7 +384,7 @@ class SessionManager:
                 os.fsync(f.fileno())
             if self._unreadable_on_disk and self.storage_path.is_file():
                 backup_path = self.storage_path.with_name(
-                    f"{self.storage_path.name}.corrupt-{datetime.now().strftime('%Y%m%dT%H%M%S')}"
+                    f"{self.storage_path.name}.corrupt-{datetime.now().strftime('%Y%m%dT%H%M%S%f')}"
                 )
                 try:
                     self.storage_path.rename(backup_path)

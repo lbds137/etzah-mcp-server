@@ -1,5 +1,6 @@
 """Tools for multi-turn conversations with AI models."""
 
+import contextlib
 import logging
 import os
 from pathlib import Path
@@ -120,12 +121,14 @@ class StartConversationTool(MCPTool):
 
             if initial_message is not None:
                 if not isinstance(initial_message, str) or not initial_message.strip():
-                    session_manager.end_session(session_id)
+                    with contextlib.suppress(ValueError):
+                        session_manager.end_session(session_id)
                     return ToolOutput(
                         success=False, error="initial_message must be a non-empty string"
                     )
                 if not model_manager:
-                    session_manager.end_session(session_id)
+                    with contextlib.suppress(ValueError):
+                        session_manager.end_session(session_id)
                     return ToolOutput(success=False, error="Model manager not available")
                 try:
                     response, _model_used = session_manager.send_message(
@@ -135,7 +138,8 @@ class StartConversationTool(MCPTool):
                         private_only=private_only,
                     )
                 except Exception as e:
-                    session_manager.end_session(session_id)
+                    with contextlib.suppress(ValueError):
+                        session_manager.end_session(session_id)
                     return ToolOutput(success=False, error=f"Initial message failed: {e}")
                 result_lines.extend(
                     [

@@ -103,6 +103,38 @@ class TestStartConversationTool:
         assert result.success is False
         assert "required" in result.error.lower()
 
+    @pytest.mark.asyncio
+    async def test_execute_invalid_message_survives_end_session_valueerror(self, tool):
+        """A ValueError from end_session cleanup must not mask the tool's error output."""
+        session_manager = Mock()
+        session_manager.create_session.return_value = "sess_test1"
+        session_manager.end_session.side_effect = ValueError("Session sess_test1 not found")
+
+        with patch("etzah.tools.conversation.get_session_manager", return_value=session_manager):
+            result = await tool.execute({"model": "test-model", "initial_message": "   "})
+
+        assert result.success is False
+        assert result.error == "initial_message must be a non-empty string"
+        session_manager.end_session.assert_called_once_with("sess_test1")
+
+    @pytest.mark.asyncio
+    async def test_execute_send_failure_survives_end_session_valueerror(self, tool):
+        """A ValueError from end_session cleanup must not mask a send_message failure."""
+        session_manager = Mock()
+        session_manager.create_session.return_value = "sess_test2"
+        session_manager.end_session.side_effect = ValueError("Session sess_test2 not found")
+        session_manager.send_message.side_effect = RuntimeError("model exploded")
+
+        with (
+            patch("etzah.tools.conversation.get_session_manager", return_value=session_manager),
+            patch("etzah.tools.conversation.get_model_manager", return_value=Mock()),
+        ):
+            result = await tool.execute({"model": "test-model", "initial_message": "hello"})
+
+        assert result.success is False
+        assert result.error == "Initial message failed: model exploded"
+        session_manager.end_session.assert_called_once_with("sess_test2")
+
 
 class TestContinueConversationTool:
     """Tests for ContinueConversationTool."""

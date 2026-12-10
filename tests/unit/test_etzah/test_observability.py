@@ -277,6 +277,32 @@ class TestObservabilityHelpers:
         assert len(entries[0]["tool"]) == MAX_LOGGED_MODEL_LEN
         assert entries[0]["tool"].startswith("bad\ntool")
 
+    def test_log_tool_call_accepts_non_string_tool(self, caplog):
+        caplog.set_level(logging.INFO, logger=OBS_LOGGER)
+
+        log_tool_call(
+            tool=5,
+            model=None,
+            route="none",
+            duration_ms=1.0,
+            result="error",
+            error_type="UnknownTool",
+        )
+        long_dict = {"k": "v" * 300}
+        log_tool_call(
+            tool=long_dict,
+            model=None,
+            route="none",
+            duration_ms=1.0,
+            result="error",
+            error_type="UnknownTool",
+        )
+
+        entries = extract_tool_calls(caplog)
+        assert len(entries) == 2
+        assert entries[0]["tool"] == "5"
+        assert len(entries[1]["tool"]) == MAX_LOGGED_MODEL_LEN
+
 
 class TestRouteObservability:
     """Verify every ModelManager route, fallback, and gate emits the exact expected log."""

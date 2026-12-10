@@ -25,9 +25,10 @@ def _sanitize_model(model: str | None) -> str | None:
     return model[:MAX_LOGGED_MODEL_LEN] if len(model) > MAX_LOGGED_MODEL_LEN else model
 
 
-def _sanitize_tool(tool: str) -> str:
-    """Truncate overly long tool names before logging."""
-    return tool[:MAX_LOGGED_MODEL_LEN] if len(tool) > MAX_LOGGED_MODEL_LEN else tool
+def _sanitize_tool(tool: object) -> str:
+    """Coerce a tool name to ``str`` and truncate it before logging."""
+    text = str(tool)
+    return text[:MAX_LOGGED_MODEL_LEN] if len(text) > MAX_LOGGED_MODEL_LEN else text
 
 
 @dataclass(frozen=True)

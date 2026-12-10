@@ -233,6 +233,11 @@ class EtzahMCPServer:
         # tool call. With a pre-startup key, other credential keys (e.g. the
         # Z.ai plan key, read once at manager construction) still have to load,
         # so decrypt before building; _set skips the env-set key itself.
+        # Trade-off: an existing-orchestrator re-initialize skips the credential
+        # reload, so a ZAI_CODING_API_KEY that never loaded (first decrypt
+        # skipped or failed, e.g. TPM stall) is not retried in-process;
+        # reconnect (a new process) recovers it. Accepted in the PR #81 review,
+        # 2026-12-10.
         if api_key and "OPENROUTER_API_KEY" not in self._env_file_vars:
             if self.orchestrator is not None:
                 logger.info(

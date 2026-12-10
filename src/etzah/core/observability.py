@@ -53,6 +53,8 @@ class LLMCallRecord:
         }
         if self.fallback:
             data["fallback"] = True
+        if self.private_only:
+            data["private_only"] = True
         if self.error_type is not None:
             data["error_type"] = self.error_type
         return data
@@ -128,7 +130,7 @@ def summarize_trace(
 
 
 def log_tool_call(
-    tool: str,
+    tool: object,
     model: str | None,
     route: str,
     duration_ms: float,

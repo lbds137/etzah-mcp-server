@@ -1,0 +1,66 @@
+== ruff check
+All checks passed!
+== ruff format --check
+74 files already formatted
+== mypy
+Success: no issues found in 37 source files
+== pytest
+/home/user/etzah-mcp-server/.venv/lib/python3.13/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+============================= test session starts ==============================
+platform linux -- Python 3.13.14, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/user/etzah-mcp-server
+configfile: pytest.ini
+plugins: asyncio-1.5.0, platformdirs-4.14.10, anyio-4.16.0, cov-7.1.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 808 items
+
+tests/integration/test_orchestrator.py ...........                       [  1%]
+tests/unit/test_ask_tool.py .........                                    [  2%]
+tests/unit/test_base_tool.py ..............                              [  4%]
+tests/unit/test_brainstorm_tool.py ............                          [  5%]
+tests/unit/test_cache.py .........                                       [  6%]
+tests/unit/test_code_review_tool.py ...................                  [  9%]
+tests/unit/test_debate_tool.py ......................................... [ 14%]
+.                                                                        [ 14%]
+tests/unit/test_debug_tool.py ....................                       [ 16%]
+tests/unit/test_etzah/test_cli_providers.py ............................ [ 20%]
+...............................................                          [ 26%]
+tests/unit/test_etzah/test_conversation_tools.py ....................... [ 28%]
+.........                                                                [ 30%]
+tests/unit/test_etzah/test_credentials.py .............................. [ 33%]
+.                                                                        [ 33%]
+tests/unit/test_etzah/test_discovery.py .............................    [ 37%]
+tests/unit/test_etzah/test_manager.py .................................. [ 41%]
+..                                                                       [ 41%]
+tests/unit/test_etzah/test_model_registry.py ........................... [ 45%]
+........................                                                 [ 48%]
+tests/unit/test_etzah/test_observability.py ....................         [ 50%]
+tests/unit/test_etzah/test_openrouter_provider.py ...................... [ 53%]
+................                                                         [ 55%]
+tests/unit/test_etzah/test_session_manager.py .......................... [ 58%]
+..............s....                                                      [ 61%]
+tests/unit/test_etzah/test_zai_provider.py ............................. [ 64%]
+......                                                                   [ 65%]
+tests/unit/test_explain_tool.py ...............                          [ 67%]
+tests/unit/test_json_rpc.py ......................................       [ 71%]
+tests/unit/test_list_models_tool.py ................                     [ 73%]
+tests/unit/test_main.py ................................................ [ 79%]
+                                                                         [ 79%]
+tests/unit/test_private_only_all_tools.py ...........................    [ 83%]
+tests/unit/test_recommend_model_tool.py ................................ [ 87%]
+.........                                                                [ 88%]
+tests/unit/test_refactor_tool.py .....................                   [ 90%]
+tests/unit/test_registry.py .........                                    [ 91%]
+tests/unit/test_server_info_tool.py ..........                           [ 93%]
+tests/unit/test_set_model_tool.py ...............                        [ 95%]
+tests/unit/test_set_secret_script.py ..                                  [ 95%]
+tests/unit/test_synthesize_tool.py ................                      [ 97%]
+tests/unit/test_test_cases_tool.py ...................                   [ 99%]
+tests/unit/test_tool_caching.py ..                                       [ 99%]
+tests/unit/test_version_sync.py .                                        [100%]
+
+======================== 807 passed, 1 skipped in 2.83s ========================
+gate rc=0

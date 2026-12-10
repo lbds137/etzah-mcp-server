@@ -467,7 +467,8 @@ SPACES_VALUE = value with spaces"""
     def test_credentials_beat_dotenv_key_on_first_tool_call(self, monkeypatch):
         """End to end: initialize defers, the first tool call decrypts, credential wins."""
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")
-        server = EtzahMCPServer()
+        with patch.object(EtzahMCPServer, "_load_env_file"):
+            server = EtzahMCPServer()
         server._env_file_vars = {"OPENROUTER_API_KEY"}
 
         def _decrypt_now():
@@ -509,7 +510,8 @@ SPACES_VALUE = value with spaces"""
         monkeypatch.delenv("ZAI_CODING_API_KEY", raising=False)
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")
 
-        server = EtzahMCPServer()
+        with patch.object(EtzahMCPServer, "_load_env_file"):
+            server = EtzahMCPServer()
         server._env_file_vars = {"OPENROUTER_API_KEY"}
 
         mock_output = MagicMock()
@@ -534,7 +536,6 @@ SPACES_VALUE = value with spaces"""
             server.handle_initialize(1, {})
             response = server.handle_tool_call(21, {"name": "bogus_tool"})
 
-        assert mock_run.called
         assert "keys.cred" in str(mock_run.call_args)
         assert response["result"]["isError"] is False
         mock_manager_cls.assert_called_once_with("test-key-123")
@@ -548,11 +549,11 @@ SPACES_VALUE = value with spaces"""
         (cred_dir / "keys.cred").write_bytes(b"ciphertext")
         monkeypatch.setenv("ETZAH_CREDENTIALS_DIR", str(cred_dir))
 
-        monkeypatch.delenv("ZAI_CODING_API_KEY", raising=False)
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")
         monkeypatch.setenv("ZAI_CODING_API_KEY", "dotenv-zai-value")
 
-        server = EtzahMCPServer()
+        with patch.object(EtzahMCPServer, "_load_env_file"):
+            server = EtzahMCPServer()
         server._env_file_vars = {"ZAI_CODING_API_KEY"}
 
         captured: dict[str, str | None] = {}

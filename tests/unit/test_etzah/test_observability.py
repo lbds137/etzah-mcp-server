@@ -236,6 +236,17 @@ class TestObservabilityHelpers:
         )
         assert calls is not None and len(calls) == 2
 
+    def test_to_dict_includes_private_only_when_set(self):
+        record = LLMCallRecord(
+            model="m", route="openrouter", duration_ms=1.0, result="ok", private_only=True
+        )
+        plain = LLMCallRecord(model="m", route="openrouter", duration_ms=1.0, result="ok")
+
+        data = record.to_dict()
+
+        assert data["private_only"] is True
+        assert "private_only" not in plain.to_dict()
+
     def test_control_chars_and_long_model_stay_single_line_valid_json(self, caplog):
         caplog.set_level(logging.INFO, logger=OBS_LOGGER)
         nasty_model = "vendor/model\nwith\r\nnewlines\x00" + ("x" * 400)
@@ -302,6 +313,7 @@ class TestObservabilityHelpers:
         assert len(entries) == 2
         assert entries[0]["tool"] == "5"
         assert len(entries[1]["tool"]) == MAX_LOGGED_MODEL_LEN
+        assert entries[1]["tool"].startswith("{'k': 'vvv")
 
 
 class TestRouteObservability:

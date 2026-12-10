@@ -135,6 +135,23 @@ class TestStartConversationTool:
         assert result.error == "Initial message failed: model exploded"
         session_manager.end_session.assert_called_once_with("sess_test2")
 
+    @pytest.mark.asyncio
+    async def test_execute_missing_model_manager_survives_end_session_valueerror(self, tool):
+        """A ValueError from end_session cleanup must not mask the model-manager error."""
+        session_manager = Mock()
+        session_manager.create_session.return_value = "sess_test3"
+        session_manager.end_session.side_effect = ValueError("Session sess_test3 not found")
+
+        with (
+            patch("etzah.tools.conversation.get_session_manager", return_value=session_manager),
+            patch("etzah.tools.conversation.get_model_manager", return_value=None),
+        ):
+            result = await tool.execute({"model": "test-model", "initial_message": "hello"})
+
+        assert result.success is False
+        assert result.error == "Model manager not available"
+        session_manager.end_session.assert_called_once_with("sess_test3")
+
 
 class TestContinueConversationTool:
     """Tests for ContinueConversationTool."""

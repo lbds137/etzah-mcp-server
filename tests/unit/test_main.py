@@ -422,7 +422,7 @@ SPACES_VALUE = value with spaces"""
         assert [name for name, _, _ in calls.mock_calls] == ["credentials", "model_manager"]
         assert server.model_manager is calls.model_manager.return_value
 
-    def test_handle_initialize_credentials_skip_on_reinitialize(self, monkeypatch):
+    def test_handle_initialize_skip_reload_on_reinitialize(self, monkeypatch):
         """A same-process re-initialize must not re-decrypt or rebuild."""
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")  # pre-startup, not dotenv
         server = EtzahMCPServer()
@@ -482,6 +482,7 @@ SPACES_VALUE = value with spaces"""
 
         with (
             patch.object(EtzahMCPServer, "_load_credentials", side_effect=_decrypt_now),
+            patch.object(EtzahMCPServer, "_load_env_file"),
             patch("etzah.main.ModelManager") as mock_manager_cls,
             patch("etzah.main.ConversationOrchestrator") as mock_orch_cls,
             patch.object(server.tool_registry, "discover_tools"),
@@ -499,12 +500,12 @@ SPACES_VALUE = value with spaces"""
     ):
         """A .env key that a failed decrypt cannot replace still builds the manager."""
         monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        (tmp_path / "run").mkdir()
         cred_dir = tmp_path / "creds"
         cred_dir.mkdir()
         (cred_dir / "keys.cred").write_bytes(b"ciphertext")
         monkeypatch.setenv("ETZAH_CREDENTIALS_DIR", str(cred_dir))
 
-        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
         monkeypatch.delenv("ZAI_CODING_API_KEY", raising=False)
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")
 
@@ -522,7 +523,8 @@ SPACES_VALUE = value with spaces"""
             patch(
                 "etzah.credentials.subprocess.run",
                 return_value=decrypted(returncode=1, stderr=b"Failed to decrypt"),
-            ),
+            ) as mock_run,
+            patch.object(EtzahMCPServer, "_load_env_file"),
             patch("etzah.main.ModelManager") as mock_manager_cls,
             patch("etzah.main.ConversationOrchestrator") as mock_orch_cls,
             patch.object(server.tool_registry, "discover_tools"),
@@ -530,19 +532,22 @@ SPACES_VALUE = value with spaces"""
         ):
             mock_orch_cls.return_value.execute_tool = _fake_exec
             server.handle_initialize(1, {})
-            server.handle_tool_call(21, {"name": "bogus_tool"})
+            response = server.handle_tool_call(21, {"name": "bogus_tool"})
 
+        assert mock_run.called
+        assert "keys.cred" in str(mock_run.call_args)
+        assert response["result"]["isError"] is False
         mock_manager_cls.assert_called_once_with("test-key-123")
 
     def test_credentials_replace_dotenv_zai_key_at_initialize(self, monkeypatch, tmp_path):
         """The decrypt runs before the manager build, and the credential beats a .env ZAI key."""
         monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+        (tmp_path / "run").mkdir()
         cred_dir = tmp_path / "creds"
         cred_dir.mkdir()
         (cred_dir / "keys.cred").write_bytes(b"ciphertext")
         monkeypatch.setenv("ETZAH_CREDENTIALS_DIR", str(cred_dir))
 
-        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
         monkeypatch.delenv("ZAI_CODING_API_KEY", raising=False)
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")
         monkeypatch.setenv("ZAI_CODING_API_KEY", "dotenv-zai-value")
@@ -563,6 +568,7 @@ SPACES_VALUE = value with spaces"""
                     "OPENROUTER_API_KEY=cred-or-value\nZAI_CODING_API_KEY=cred-zai-value\n"
                 ),
             ),
+            patch.object(EtzahMCPServer, "_load_env_file"),
             patch("etzah.main.ModelManager", side_effect=_fake_manager) as mock_manager_cls,
             patch("etzah.main.ConversationOrchestrator"),
             patch.object(server.tool_registry, "discover_tools"),

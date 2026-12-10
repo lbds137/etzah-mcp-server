@@ -234,10 +234,15 @@ class EtzahMCPServer:
         # Z.ai plan key, read once at manager construction) still have to load,
         # so decrypt before building; _set skips the env-set key itself.
         if api_key and "OPENROUTER_API_KEY" not in self._env_file_vars:
-            logger.info(f"OPENROUTER_API_KEY found (length: {len(api_key)})")
-            self._load_credentials()
-            if not self._initialize_model_manager():
-                logger.warning("Model manager not initialized; tool calls will return errors")
+            if self.orchestrator is not None:
+                logger.info(
+                    "Re-initialize: orchestrator exists; skipping credential reload and rebuild"
+                )
+            else:
+                logger.info(f"OPENROUTER_API_KEY found (length: {len(api_key)})")
+                self._load_credentials()
+                if not self._initialize_model_manager():
+                    logger.warning("Model manager not initialized; tool calls will return errors")
         else:
             logger.info("Stored keys decrypt on the first tool call")
 

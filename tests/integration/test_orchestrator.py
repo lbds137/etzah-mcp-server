@@ -283,3 +283,37 @@ class TestConversationOrchestrator:
             records[2]["result"],
             records[2]["error_type"],
         ) == ("missing_tool", "none", "error", "UnknownTool")
+
+    @pytest.mark.asyncio
+    async def test_execute_tool_handles_unhashable_tool_names(self, setup_orchestrator, caplog):
+        """Direct calls with unhashable tool names return ToolOutput(success=False) and log UnknownTool."""
+        caplog.set_level(logging.INFO, logger="etzah.core.observability")
+        orchestrator, _, _, _ = setup_orchestrator
+
+        res_list = await orchestrator.execute_tool(["bad"], {})
+        res_dict = await orchestrator.execute_tool({"k": "v"}, {})
+
+        for res, expected_name in ((res_list, "['bad']"), (res_dict, "{'k': 'v'}")):
+            assert isinstance(res, ToolOutput)
+            assert res.success is False
+            assert res.tool_name == expected_name
+            assert "Unknown tool:" in (res.error or "")
+
+        records = [
+            json.loads(rec.getMessage()[len("tool_call ") :])
+            for rec in caplog.records
+            if rec.name == "etzah.core.observability" and rec.getMessage().startswith("tool_call ")
+        ]
+        assert len(records) == 2
+        assert (
+            records[0]["tool"],
+            records[0]["route"],
+            records[0]["result"],
+            records[0]["error_type"],
+        ) == ("['bad']", "none", "error", "UnknownTool")
+        assert (
+            records[1]["tool"],
+            records[1]["route"],
+            records[1]["result"],
+            records[1]["error_type"],
+        ) == ("{'k': 'v'}", "none", "error", "UnknownTool")

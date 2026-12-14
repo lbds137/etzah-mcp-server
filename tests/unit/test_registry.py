@@ -88,6 +88,17 @@ class TestToolRegistry:
         # Test non-existent tool
         assert registry.get_tool("non_existent") is None
 
+    def test_get_tool_and_class_reject_non_string_names(self):
+        """Non-string / unhashable names return None without raising TypeError."""
+        registry = ToolRegistry()
+        tool = MockTool()
+        registry._tools[tool.name] = tool
+        registry._tool_classes[tool.name] = MockTool
+
+        for bad_name in (["mock_tool"], {"name": "mock_tool"}, 123, None):
+            assert registry.get_tool(bad_name) is None
+            assert registry.get_tool_class(bad_name) is None
+
     def test_list_tools(self):
         """Test listing all tool names."""
         registry = ToolRegistry()

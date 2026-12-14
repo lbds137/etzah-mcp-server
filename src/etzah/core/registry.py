@@ -87,10 +87,14 @@ class ToolRegistry:
 
     def get_tool(self, name: str) -> MCPTool | None:
         """Get a tool instance by name."""
+        if not isinstance(name, str):
+            return None
         return self._tools.get(name)
 
     def get_tool_class(self, name: str) -> type[MCPTool] | None:
         """Get a tool class by name."""
+        if not isinstance(name, str):
+            return None
         return self._tool_classes.get(name)
 
     def list_tools(self) -> list[str]:

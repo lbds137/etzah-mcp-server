@@ -778,6 +778,44 @@ class TestModelManagerCliAndPrivacyRouting:
         assert fb_exc.value.is_retryable is False
         openrouter.generate.assert_not_called()
 
+    @patch("etzah.manager.OpenRouterProvider")
+    def test_private_only_mixed_case_allowlisted_ids_route_and_pin_providers(
+        self, openrouter_class
+    ):
+        """Mixed-case allowlisted IDs pass the privacy gate and route lowercased with pinning."""
+        openrouter = openrouter_class.return_value
+
+        with patch.dict("os.environ", {}, clear=True):
+            manager = ModelManager(api_key="or-key")
+
+            assert manager.is_private_allowed_model("OpenAI/GPT-5") is True
+            openrouter.generate.return_value = self.response("openai/gpt-5")
+            content, used = manager.generate_content(
+                "Sensitive OpenAI", model="OpenAI/GPT-5", private_only=True
+            )
+            assert content == "from openai/gpt-5"
+            assert used == "openai/gpt-5"
+            assert openrouter.generate.call_args.kwargs["model"] == "openai/gpt-5"
+            assert openrouter.generate.call_args.kwargs["extra_body"]["provider"] == {
+                "data_collection": "deny",
+                "only": ["openai"],
+                "allow_fallbacks": False,
+            }
+
+            assert manager.is_private_allowed_model("Google/Gemini-4-Carbon") is True
+            openrouter.generate.return_value = self.response("google/gemini-4-carbon")
+            g_content, g_used = manager.generate_content(
+                "Sensitive Gemini", model="Google/Gemini-4-Carbon", private_only=True
+            )
+            assert g_content == "from google/gemini-4-carbon"
+            assert g_used == "google/gemini-4-carbon"
+            assert openrouter.generate.call_args.kwargs["model"] == "google/gemini-4-carbon"
+            assert openrouter.generate.call_args.kwargs["extra_body"]["provider"] == {
+                "data_collection": "deny",
+                "only": ["google-vertex"],
+                "allow_fallbacks": False,
+            }
+
     def test_model_cache_filters_excluded_xai_models(self):
         from etzah.discovery.model_cache import ModelCache
 

@@ -571,11 +571,7 @@ class SessionManager:
                     if len(current.turns) >= self.max_turns_per_session:
                         if effective_private and not disk_was_private:
                             self._save_to_disk_locked()
-                        raise ValueError(
-                            f"Session {session_id} reached the maximum of "
-                            f"{self.max_turns_per_session} turns while this request was in "
-                            "flight; the model response was discarded"
-                        )
+                        raise ValueError(self._inflight_limit_error(session_id))
                     current.turns.append(
                         ConversationTurn(role="user", content=message, timestamp=user_ts)
                     )
@@ -589,11 +585,7 @@ class SessionManager:
                     turn_count = None
         else:
             if len(session.turns) >= self.max_turns_per_session:
-                raise ValueError(
-                    f"Session {session_id} reached the maximum of "
-                    f"{self.max_turns_per_session} turns while this request was in "
-                    "flight; the model response was discarded"
-                )
+                raise ValueError(self._inflight_limit_error(session_id))
             session.turns.append(ConversationTurn(role="user", content=message, timestamp=user_ts))
             session.turns.append(
                 ConversationTurn(role="assistant", content=response_text, timestamp=now)
@@ -606,6 +598,14 @@ class SessionManager:
         else:
             logger.info(f"Session {session_id}: completed after concurrent removal")
         return response_text, model_used
+
+    def _inflight_limit_error(self, session_id: str) -> str:
+        """Return the error message when max turns are reached mid-request."""
+        return (
+            f"Session {session_id} reached the maximum of "
+            f"{self.max_turns_per_session} turns while this request was in "
+            "flight; the model response was discarded"
+        )
 
     def _format_prompt_with_history(self, messages: list[dict[str, str]]) -> str:
         """Format message history into a prompt string."""

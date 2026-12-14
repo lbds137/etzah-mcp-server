@@ -195,6 +195,12 @@ class TestModelRegistry:
             for model_id in panel:
                 assert model_id in MODEL_REGISTRY, f"{model_id} missing from MODEL_REGISTRY"
 
+    def test_mistral_large_4_0_records_rating_basis_note(self):
+        """Pinned mistral-large-4-0 entry records its rating basis in notes."""
+        meta = MODEL_REGISTRY["mistralai/mistral-large-4-0"]
+        assert meta.notes
+        assert "Mistral" in meta.notes
+
 
 class TestTaskRecommendations:
     """Tests for TASK_RECOMMENDATIONS data."""

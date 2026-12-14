@@ -195,11 +195,14 @@ class TestModelRegistry:
             for model_id in panel:
                 assert model_id in MODEL_REGISTRY, f"{model_id} missing from MODEL_REGISTRY"
 
-    def test_mistral_large_4_0_records_rating_basis_note(self):
-        """Pinned mistral-large-4-0 entry records its rating basis in notes."""
-        meta = MODEL_REGISTRY["mistralai/mistral-large-4-0"]
-        assert meta.notes
-        assert "Mistral" in meta.notes
+    def test_pinned_models_record_notes(self):
+        """Every pinned (non-alias) registry entry records pricing or rating context in notes."""
+        missing = [
+            model_id
+            for model_id, meta in MODEL_REGISTRY.items()
+            if not model_id.startswith("~") and not meta.notes
+        ]
+        assert not missing, f"Pinned registry entries missing notes: {missing}"
 
 
 class TestTaskRecommendations:

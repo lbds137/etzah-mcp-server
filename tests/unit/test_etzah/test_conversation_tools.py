@@ -1,5 +1,6 @@
 """Tests for conversation tools."""
 
+import logging
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -151,6 +152,56 @@ class TestStartConversationTool:
         assert result.success is False
         assert result.error == "Model manager not available"
         session_manager.end_session.assert_called_once_with("sess_test3")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("params", "model_manager", "send_side_effect", "expected_error"),
+        [
+            (
+                {"model": "test-model", "initial_message": "   "},
+                Mock(),
+                None,
+                "initial_message must be a non-empty string",
+            ),
+            (
+                {"model": "test-model", "initial_message": "hello"},
+                None,
+                None,
+                "Model manager not available",
+            ),
+            (
+                {"model": "test-model", "initial_message": "hello"},
+                Mock(),
+                RuntimeError("model exploded"),
+                "Initial message failed: model exploded",
+            ),
+        ],
+    )
+    async def test_execute_cleanup_oserror_logs_warning_and_preserves_error(
+        self, tool, caplog, params, model_manager, send_side_effect, expected_error
+    ):
+        """A non-ValueError from end_session cleanup logs a warning without masking the tool error."""
+        session_manager = Mock()
+        session_manager.create_session.return_value = "sess_cleanup_err"
+        session_manager.end_session.side_effect = OSError("disk locked")
+        if send_side_effect is not None:
+            session_manager.send_message.side_effect = send_side_effect
+
+        with (
+            caplog.at_level(logging.WARNING),
+            patch("etzah.tools.conversation.get_session_manager", return_value=session_manager),
+            patch("etzah.tools.conversation.get_model_manager", return_value=model_manager),
+        ):
+            result = await tool.execute(params)
+
+        assert result.success is False
+        assert result.error == expected_error
+        session_manager.end_session.assert_called_once_with("sess_cleanup_err")
+        assert any(
+            "Failed to clean up session sess_cleanup_err" in rec.message
+            and "disk locked" in rec.message
+            for rec in caplog.records
+        )
 
 
 class TestContinueConversationTool:

@@ -6,7 +6,7 @@ from typing import Any
 
 from ..services.cache import ResponseCache
 from ..tools.base import ToolOutput
-from .observability import log_tool_call, summarize_trace, tool_call_trace
+from .observability import _sanitize_tool, log_tool_call, summarize_trace, tool_call_trace
 from .registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -29,16 +29,24 @@ class ConversationOrchestrator:
         self.total_execution_ms = 0.0
 
     async def execute_tool(
-        self, tool_name: str, parameters: dict[str, Any], request_id: str | None = None
+        self, tool_name: object, parameters: dict[str, Any], request_id: str | None = None
     ) -> ToolOutput:
         """Execute a single tool, serving a cached result when the tool allows it."""
         call_started = time.monotonic()
         req_private_only = isinstance(parameters, dict) and parameters.get("private_only") is True
 
+        if not isinstance(tool_name, str):
+            safe_name = _sanitize_tool(tool_name)
+            output = ToolOutput(success=False, error="Tool name must be a string")
+            output.tool_name = safe_name
+            self._log_early_error(tool_name, call_started, "InvalidParameter")
+            return output
+
         tool = self.tool_registry.get_tool(tool_name)
         if not tool:
-            output = ToolOutput(success=False, error=f"Unknown tool: {tool_name}")
-            output.tool_name = tool_name if isinstance(tool_name, str) else str(tool_name)
+            safe_name = _sanitize_tool(tool_name)
+            output = ToolOutput(success=False, error=f"Unknown tool: {safe_name}")
+            output.tool_name = safe_name
             self._log_early_error(tool_name, call_started, "UnknownTool")
             return output
 

@@ -572,8 +572,9 @@ class SessionManager:
                         if effective_private and not disk_was_private:
                             self._save_to_disk_locked()
                         raise ValueError(
-                            f"Session {session_id} has reached the maximum of "
-                            f"{self.max_turns_per_session} turns"
+                            f"Session {session_id} reached the maximum of "
+                            f"{self.max_turns_per_session} turns while this request was in "
+                            "flight; the model response was discarded"
                         )
                     current.turns.append(
                         ConversationTurn(role="user", content=message, timestamp=user_ts)
@@ -589,8 +590,9 @@ class SessionManager:
         else:
             if len(session.turns) >= self.max_turns_per_session:
                 raise ValueError(
-                    f"Session {session_id} has reached the maximum of "
-                    f"{self.max_turns_per_session} turns"
+                    f"Session {session_id} reached the maximum of "
+                    f"{self.max_turns_per_session} turns while this request was in "
+                    "flight; the model response was discarded"
                 )
             session.turns.append(ConversationTurn(role="user", content=message, timestamp=user_ts))
             session.turns.append(

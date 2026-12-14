@@ -1011,3 +1011,43 @@ class TestSessionManagerPersistence:
         assert any("Timed out waiting" in rec.message for rec in caplog.records)
         assert mgr.get_session(sid) is not None
         assert SessionManager(storage_path=storage).get_session(sid) is not None
+
+    def test_post_call_turn_limit_error_notes_discarded_response(self, tmp_path):
+        """Post-call turn-limit errors tell callers the model ran and its reply was discarded."""
+        expected = "while this request was in flight; the model response was discarded"
+        storage = tmp_path / "sessions.json"
+        mgr_a = SessionManager(max_turns_per_session=2, storage_path=storage)
+        mgr_b = SessionManager(max_turns_per_session=2, storage_path=storage)
+        sid = mgr_a.create_session(model="~openai/gpt-sol-latest")
+
+        mock_b = Mock()
+        mock_b.generate_content.return_value = ("Reply B", "openai/gpt-5")
+
+        def fake_generate(prompt, **kwargs):
+            mgr_b.send_message(sid, "Message B", mock_b)
+            return ("Reply A", "openai/gpt-5")
+
+        mock_a = Mock()
+        mock_a.generate_content.side_effect = fake_generate
+
+        with pytest.raises(ValueError, match=expected):
+            mgr_a.send_message(sid, "Message A", mock_a)
+
+        with pytest.raises(ValueError, match="has reached the maximum of 2 turns") as pre_exc:
+            mgr_a.send_message(sid, "Message C", mock_a)
+        assert "discarded" not in str(pre_exc.value)
+
+        mem_mgr = SessionManager(max_turns_per_session=2)
+        mem_sid = mem_mgr.create_session(model="~openai/gpt-sol-latest")
+        mem_inner = Mock()
+        mem_inner.generate_content.return_value = ("Inner reply", "openai/gpt-5")
+
+        def mem_fake_generate(prompt, **kwargs):
+            mem_mgr.send_message(mem_sid, "Inner msg", mem_inner)
+            return ("Outer reply", "openai/gpt-5")
+
+        mem_outer = Mock()
+        mem_outer.generate_content.side_effect = mem_fake_generate
+
+        with pytest.raises(ValueError, match=expected):
+            mem_mgr.send_message(mem_sid, "Outer msg", mem_outer)

@@ -12,7 +12,7 @@ import pytest
 from etzah import credentials
 from etzah.credentials import load_credentials
 
-SECRET = "sk-test-secret-value"
+SECRET = "test-secret-value"
 
 
 def decrypted(value: str = SECRET, returncode: int = 0, stderr: bytes = b"") -> Mock:

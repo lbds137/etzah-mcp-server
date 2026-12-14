@@ -11,6 +11,7 @@ import pytest
 
 from etzah.core.observability import (
     MAX_LOGGED_MODEL_LEN,
+    MAX_LOGGED_TOOL_LEN,
     LLMCallRecord,
     log_tool_call,
     record_llm_call,
@@ -285,7 +286,7 @@ class TestObservabilityHelpers:
         entries = extract_tool_calls(caplog)
         assert len(entries) == 1
         assert entries[0] == payload
-        assert len(entries[0]["tool"]) == MAX_LOGGED_MODEL_LEN
+        assert len(entries[0]["tool"]) == MAX_LOGGED_TOOL_LEN
         assert entries[0]["tool"].startswith("bad\ntool")
 
     def test_log_tool_call_accepts_non_string_tool(self, caplog):
@@ -312,7 +313,7 @@ class TestObservabilityHelpers:
         entries = extract_tool_calls(caplog)
         assert len(entries) == 2
         assert entries[0]["tool"] == "5"
-        assert len(entries[1]["tool"]) == MAX_LOGGED_MODEL_LEN
+        assert len(entries[1]["tool"]) == MAX_LOGGED_TOOL_LEN
         assert entries[1]["tool"].startswith("{'k': 'vvv")
 
     def test_summarize_trace_many_surfaces_error_type(self):
@@ -386,7 +387,7 @@ class TestObservabilityHelpers:
         assert payload["result"] == "ok"
 
     def test_log_tool_call_warns_on_serialization_failure(self, caplog):
-        caplog.set_level(logging.WARNING, logger=OBS_LOGGER)
+        caplog.set_level(logging.INFO, logger=OBS_LOGGER)
         payload = log_tool_call(
             tool="ask",
             model="openai/gpt-5",
@@ -402,6 +403,33 @@ class TestObservabilityHelpers:
             and "tool_call serialization failed for ask: TypeError" in rec.getMessage()
             for rec in caplog.records
         )
+        entries = extract_tool_calls(caplog)
+        assert len(entries) == 1
+        assert entries[0]["tool"] == "ask"
+        assert entries[0]["result"] == "ok"
+        assert isinstance(entries[0]["calls"][0]["unserializable"], str)
+
+        class _BrokenRepr:
+            def __repr__(self) -> str:
+                raise RuntimeError("repr boom")
+
+        caplog.clear()
+        payload_broken = log_tool_call(
+            tool="ask",
+            model="openai/gpt-5",
+            route="openrouter",
+            duration_ms=1.0,
+            result="ok",
+            calls=[{"unserializable": _BrokenRepr()}],
+        )
+        assert payload_broken["tool"] == "ask"
+        assert payload_broken["result"] == "ok"
+        assert any(
+            rec.levelno == logging.WARNING
+            and "tool_call serialization failed for ask: TypeError" in rec.getMessage()
+            for rec in caplog.records
+        )
+        assert extract_tool_calls(caplog) == []
 
 
 class TestRouteObservability:
@@ -1017,6 +1045,7 @@ class TestOrchestratorObservability:
         entry = entries[0]
         assert entry["tool"] == "debate"
         assert entry["private_only"] is True
+        # 2 debaters x 1 round + 1 synthesis
         assert isinstance(entry["calls"], list) and len(entry["calls"]) == 3
         assert all(call.get("private_only") is True for call in entry["calls"])
 

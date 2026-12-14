@@ -16,6 +16,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 MAX_LOGGED_MODEL_LEN = 256
+MAX_LOGGED_TOOL_LEN = 256
 
 
 def _sanitize_model(model: str | None) -> str | None:
@@ -25,10 +26,10 @@ def _sanitize_model(model: str | None) -> str | None:
     return model[:MAX_LOGGED_MODEL_LEN] if len(model) > MAX_LOGGED_MODEL_LEN else model
 
 
-def _sanitize_tool(tool: object) -> str:
+def sanitize_tool(tool: object) -> str:
     """Coerce a tool name to ``str`` and truncate it before logging."""
     text = str(tool)
-    return text[:MAX_LOGGED_MODEL_LEN] if len(text) > MAX_LOGGED_MODEL_LEN else text
+    return text[:MAX_LOGGED_TOOL_LEN] if len(text) > MAX_LOGGED_TOOL_LEN else text
 
 
 @dataclass(frozen=True)
@@ -146,7 +147,7 @@ def log_tool_call(
 ) -> dict[str, Any]:
     """Emit one structured single-line JSON log record for an MCP tool call."""
     payload: dict[str, Any] = {
-        "tool": _sanitize_tool(tool),
+        "tool": sanitize_tool(tool),
         "model": _sanitize_model(model),
         "route": route,
         "duration_ms": round(max(0.0, float(duration_ms)), 1),
@@ -172,7 +173,10 @@ def log_tool_call(
             )
         except Exception:
             pass
-        return payload
+        try:
+            serialized = json.dumps(payload, separators=(",", ":"), default=repr)
+        except Exception:
+            return payload
 
     try:
         logger.info("tool_call %s", serialized)

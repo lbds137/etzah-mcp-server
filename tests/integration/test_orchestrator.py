@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from etzah.core.observability import MAX_LOGGED_MODEL_LEN
+from etzah.core.observability import MAX_LOGGED_TOOL_LEN
 from etzah.core.orchestrator import ConversationOrchestrator
 from etzah.core.registry import ToolRegistry
 from etzah.services.cache import ResponseCache
@@ -321,20 +321,35 @@ class TestConversationOrchestrator:
 
     @pytest.mark.asyncio
     async def test_execute_tool_truncates_oversized_unknown_and_non_string_tool_names(
-        self, setup_orchestrator
+        self, setup_orchestrator, caplog
     ):
-        """Oversized unknown or non-string tool names are truncated in ToolOutput and error text."""
+        """Oversized unknown or non-string tool names are truncated in ToolOutput, error text, and logs."""
+        caplog.set_level(logging.INFO, logger="etzah.core.observability")
         orchestrator, _, _, _ = setup_orchestrator
 
         long_unknown = "x" * 400
         res_unknown = await orchestrator.execute_tool(long_unknown, {})
         assert res_unknown.success is False
-        assert res_unknown.tool_name == "x" * MAX_LOGGED_MODEL_LEN
-        assert res_unknown.error == f"Unknown tool: {'x' * MAX_LOGGED_MODEL_LEN}"
+        assert res_unknown.tool_name == "x" * MAX_LOGGED_TOOL_LEN
+        assert res_unknown.error == f"Unknown tool: {'x' * MAX_LOGGED_TOOL_LEN}"
 
         long_non_str = {"k": "v" * 400}
         res_non_str = await orchestrator.execute_tool(long_non_str, {})
         assert res_non_str.success is False
-        assert res_non_str.tool_name is not None
-        assert len(res_non_str.tool_name) == MAX_LOGGED_MODEL_LEN
+        assert res_non_str.tool_name == str(long_non_str)[:MAX_LOGGED_TOOL_LEN]
         assert res_non_str.error == "Tool name must be a string"
+
+        records = [
+            json.loads(rec.getMessage()[len("tool_call ") :])
+            for rec in caplog.records
+            if rec.name == "etzah.core.observability" and rec.getMessage().startswith("tool_call ")
+        ]
+        assert len(records) == 2
+        assert (records[0]["tool"], records[0]["error_type"]) == (
+            "x" * MAX_LOGGED_TOOL_LEN,
+            "UnknownTool",
+        )
+        assert (records[1]["tool"], records[1]["error_type"]) == (
+            str(long_non_str)[:MAX_LOGGED_TOOL_LEN],
+            "InvalidParameter",
+        )

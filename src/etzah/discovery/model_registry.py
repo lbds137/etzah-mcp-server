@@ -1,8 +1,8 @@
 """Curated model registry with task-specific recommendations.
 
 This module provides curated metadata about models to help users choose
-the right model for their task. Data reflects benchmarks and OpenRouter
-listings as of December 2026.
+the right model for their task. OpenRouter listings were refreshed in
+December 2026; benchmark rankings reflect September 2026.
 
 Anthropic models are deliberately absent: the caller is Claude Code, which
 can spawn its own Claude review agents, so etzah is for perspectives from
@@ -284,6 +284,7 @@ MODEL_REGISTRY: dict[str, ModelMetadata] = {
             TaskType.GENERAL: "A",
         },
         description="Frontier multimodal European model; 1M context at $0.70/$2.10",
+        notes="Rated from Mistral's flagship tiering and published multimodal specs",
         recommended_for=["multilingual", "reasoning", "general"],
     ),
 }
@@ -378,8 +379,8 @@ def get_model_metadata(model_id: str) -> ModelMetadata | None:
         return MODEL_REGISTRY[base_id]
 
     # Try fuzzy match: an alias typed without its "~", or an ID that extends a
-    # registry key. Not the reverse: "mistral-large-4" is a different, older
-    # model than the "mistral-large-4-0" key it is a prefix of.
+    # registry key. Not the reverse: an ID that is a prefix of a key (e.g.,
+    # "mistral-large-4" vs "mistral-large-4-0") is not matched.
     model_lower = model_id.lower().lstrip("~")
     for reg_id, metadata in MODEL_REGISTRY.items():
         if reg_id.lower().lstrip("~") in model_lower:

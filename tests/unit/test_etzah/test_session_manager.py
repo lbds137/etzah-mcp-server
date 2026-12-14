@@ -1012,8 +1012,8 @@ class TestSessionManagerPersistence:
         assert mgr.get_session(sid) is not None
         assert SessionManager(storage_path=storage).get_session(sid) is not None
 
-    def test_post_call_turn_limit_error_notes_discarded_response(self, tmp_path):
-        """Post-call turn-limit errors tell callers the model ran and its reply was discarded."""
+    def test_post_call_turn_limit_file_backed_discards_response(self, tmp_path):
+        """File-backed post-call turn-limit errors use _inflight_limit_error and drop the reply."""
         expected = "while this request was in flight; the model response was discarded"
         storage = tmp_path / "sessions.json"
         mgr_a = SessionManager(max_turns_per_session=2, storage_path=storage)
@@ -1030,13 +1030,37 @@ class TestSessionManagerPersistence:
         mock_a = Mock()
         mock_a.generate_content.side_effect = fake_generate
 
-        with pytest.raises(ValueError, match=expected):
+        with pytest.raises(ValueError) as exc_info:
             mgr_a.send_message(sid, "Message A", mock_a)
 
-        with pytest.raises(ValueError, match="has reached the maximum of 2 turns") as pre_exc:
-            mgr_a.send_message(sid, "Message C", mock_a)
-        assert "discarded" not in str(pre_exc.value)
+        assert expected in str(exc_info.value)
+        assert str(exc_info.value) == mgr_a._inflight_limit_error(sid)
+        reloaded = SessionManager(max_turns_per_session=2, storage_path=storage).get_session(sid)
+        assert reloaded is not None
+        assert len(reloaded.turns) == 2
+        contents = [t.content for t in reloaded.turns]
+        assert "Reply A" not in contents
+        assert "Message A" not in contents
 
+    def test_pre_call_turn_limit_error_omits_discarded_notice(self, tmp_path):
+        """Pre-call turn-limit errors do not claim a model response was discarded."""
+        storage = tmp_path / "sessions.json"
+        mgr = SessionManager(max_turns_per_session=2, storage_path=storage)
+        sid = mgr.create_session(model="~openai/gpt-sol-latest")
+
+        mock_mgr = Mock()
+        mock_mgr.generate_content.return_value = ("Reply 1", "openai/gpt-5")
+        mgr.send_message(sid, "Message 1", mock_mgr)
+
+        mock_mgr.generate_content.reset_mock()
+        with pytest.raises(ValueError, match="has reached the maximum of 2 turns") as pre_exc:
+            mgr.send_message(sid, "Message 2", mock_mgr)
+        assert "discarded" not in str(pre_exc.value)
+        mock_mgr.generate_content.assert_not_called()
+
+    def test_post_call_turn_limit_in_memory_discards_response(self):
+        """In-memory post-call turn-limit errors use _inflight_limit_error and drop the reply."""
+        expected = "while this request was in flight; the model response was discarded"
         mem_mgr = SessionManager(max_turns_per_session=2)
         mem_sid = mem_mgr.create_session(model="~openai/gpt-sol-latest")
         mem_inner = Mock()
@@ -1049,5 +1073,13 @@ class TestSessionManagerPersistence:
         mem_outer = Mock()
         mem_outer.generate_content.side_effect = mem_fake_generate
 
-        with pytest.raises(ValueError, match=expected):
+        with pytest.raises(ValueError) as exc_info:
             mem_mgr.send_message(mem_sid, "Outer msg", mem_outer)
+
+        assert expected in str(exc_info.value)
+        assert str(exc_info.value) == mem_mgr._inflight_limit_error(mem_sid)
+        turns = mem_mgr.sessions[mem_sid].turns
+        assert len(turns) == 2
+        contents = [t.content for t in turns]
+        assert "Outer reply" not in contents
+        assert "Outer msg" not in contents

@@ -162,7 +162,20 @@ def log_tool_call(
         payload["calls"] = calls
 
     try:
-        logger.info("tool_call %s", json.dumps(payload, separators=(",", ":")))
+        serialized = json.dumps(payload, separators=(",", ":"))
+    except Exception as exc:
+        try:
+            logger.warning(
+                "tool_call serialization failed for %s: %s",
+                payload["tool"],
+                type(exc).__name__,
+            )
+        except Exception:
+            pass
+        return payload
+
+    try:
+        logger.info("tool_call %s", serialized)
     except Exception:
         pass
     return payload

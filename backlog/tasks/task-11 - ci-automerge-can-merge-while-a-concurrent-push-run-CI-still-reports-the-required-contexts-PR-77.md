@@ -3,9 +3,10 @@ id: TASK-11
 title: >-
   ci: automerge can merge while a concurrent push-run CI still reports the
   required contexts (PR #77)
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-10T17:43:00Z'
+updated_date: '2026-12-14T00:32:00Z'
 labels: []
 dependencies: []
 priority: low
@@ -22,3 +23,9 @@ Fix shape: in .github/workflows/claude-code-review.yml, make the wait step count
 
 Constraint: a PR that changes this workflow gets no claude-review (the action skips itself), so the owner reads it and merges it by hand (owner ruling 2026-10-27).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Fixed automerge wait step in .github/workflows/claude-code-review.yml: workflow runs now group by [workflow_id, event] (keeping latest per workflow+event) plus any run with status != completed (deduped by id), and check runs also keep any check run with status != completed alongside latest per [app.id, name]. Verified with jq unit cases covering the PR #77 push+pull_request race, concurrent push runs, cancelled-and-redone runs, and empty responses. Workflow-file PR — owner reads and hand-merges (ruling 2026-10-27).
+<!-- SECTION:NOTES:END -->

@@ -19,7 +19,8 @@ from ..providers.cli_sub import is_excluded_model, is_model_private_allowed
 logger = logging.getLogger(__name__)
 
 STORAGE_VERSION = 1
-LOCK_WAIT_SECONDS = 5.0
+# Short wait: the lock only wraps local JSON I/O (never LLM calls), bounding event-loop blocking.
+LOCK_WAIT_SECONDS = 1.0
 _VALID_ROLES = frozenset({"user", "assistant"})
 
 
@@ -100,6 +101,7 @@ class SessionManager:
         )
         self._last_stat: tuple[int, int, int] | None = None
         self._unreadable_on_disk: bool = False
+        self._private_upgraded_on_reload: set[str] = set()
         if self.storage_path is not None:
             self._sync_from_disk()
 
@@ -145,7 +147,7 @@ class SessionManager:
                             pass
                         fd = None
                         break
-                    time.sleep(0.05)
+                    time.sleep(0.02)
         except OSError as e:
             logger.warning(f"Could not acquire session store lock {lock_path}: {e}")
             if fd is not None:
@@ -272,6 +274,7 @@ class SessionManager:
             self.sessions = {}
             self._last_stat = None
             self._unreadable_on_disk = False
+            self._private_upgraded_on_reload.clear()
             return
 
         try:
@@ -280,16 +283,18 @@ class SessionManager:
             self.sessions = {}
             self._last_stat = None
             self._unreadable_on_disk = False
+            self._private_upgraded_on_reload.clear()
             return
         except UnicodeDecodeError as e:
             logger.warning(f"Corrupt encoding in session store {self.storage_path}: {e}")
             self.sessions = {}
             self._last_stat = current_stat
             self._unreadable_on_disk = True
+            self._private_upgraded_on_reload.clear()
             return
         except OSError as e:
             logger.warning(f"Could not read session store {self.storage_path}: {e}")
-            self._last_stat = current_stat
+            self._unreadable_on_disk = True
             return
 
         try:
@@ -299,6 +304,7 @@ class SessionManager:
             self.sessions = {}
             self._last_stat = current_stat
             self._unreadable_on_disk = True
+            self._private_upgraded_on_reload.clear()
             return
 
         if not isinstance(data, dict):
@@ -306,6 +312,7 @@ class SessionManager:
             self.sessions = {}
             self._last_stat = current_stat
             self._unreadable_on_disk = True
+            self._private_upgraded_on_reload.clear()
             return
 
         version = data.get("version")
@@ -314,6 +321,7 @@ class SessionManager:
             self.sessions = {}
             self._last_stat = current_stat
             self._unreadable_on_disk = True
+            self._private_upgraded_on_reload.clear()
             return
 
         raw_sessions = data.get("sessions")
@@ -322,6 +330,7 @@ class SessionManager:
             self.sessions = {}
             self._last_stat = current_stat
             self._unreadable_on_disk = True
+            self._private_upgraded_on_reload.clear()
             return
 
         loaded: dict[str, ConversationSession] = {}
@@ -338,9 +347,18 @@ class SessionManager:
             )[: max(0, self.max_sessions)]
             loaded = dict(keep)
 
+        upgraded_private_ids: set[str] = set()
+        for sid, sess in loaded.items():
+            prev = self.sessions.get(sid)
+            if prev is not None and prev.private_only:
+                if not sess.private_only:
+                    upgraded_private_ids.add(sid)
+                sess.private_only = True
+
         self.sessions = loaded
         self._last_stat = current_stat
         self._unreadable_on_disk = False
+        self._private_upgraded_on_reload = upgraded_private_ids
 
     def _reload_if_changed_locked(self) -> None:
         """Reload from disk if the file stat changed since last sync (caller holds lock)."""
@@ -399,6 +417,7 @@ class SessionManager:
             os.replace(tmp_path, self.storage_path)
             tmp_path = None
             self._unreadable_on_disk = False
+            self._private_upgraded_on_reload.clear()
             self._last_stat = self._stat_storage()
         except (OSError, TypeError, ValueError) as e:
             logger.warning(f"Could not save sessions to {self.storage_path}: {e}")
@@ -544,7 +563,18 @@ class SessionManager:
                 self._reload_if_changed_locked()
                 current = self.sessions.get(session_id)
                 if current is not None:
-                    current.private_only = current.private_only or effective_private
+                    disk_was_private = (
+                        current.private_only and session_id not in self._private_upgraded_on_reload
+                    )
+                    if effective_private and not current.private_only:
+                        current.private_only = True
+                    if len(current.turns) >= self.max_turns_per_session:
+                        if effective_private and not disk_was_private:
+                            self._save_to_disk_locked()
+                        raise ValueError(
+                            f"Session {session_id} has reached the maximum of "
+                            f"{self.max_turns_per_session} turns"
+                        )
                     current.turns.append(
                         ConversationTurn(role="user", content=message, timestamp=user_ts)
                     )
@@ -557,6 +587,11 @@ class SessionManager:
                 else:
                     turn_count = None
         else:
+            if len(session.turns) >= self.max_turns_per_session:
+                raise ValueError(
+                    f"Session {session_id} has reached the maximum of "
+                    f"{self.max_turns_per_session} turns"
+                )
             session.turns.append(ConversationTurn(role="user", content=message, timestamp=user_ts))
             session.turns.append(
                 ConversationTurn(role="assistant", content=response_text, timestamp=now)

@@ -818,3 +818,196 @@ class TestSessionManagerPersistence:
         persisted = json.loads(storage.read_text(encoding="utf-8"))
         assert persisted["version"] == 1
         assert set(persisted["sessions"].keys()) == {sid}
+
+    def test_transient_oserror_on_read_recovers_on_next_read(self, tmp_path, monkeypatch, caplog):
+        """A transient OSError on initial read must not cache stat and must recover once readable."""
+        storage = tmp_path / "sessions.json"
+        writer = SessionManager(storage_path=storage)
+        sid = writer.create_session(model="~openai/gpt-sol-latest", system_prompt="Persisted")
+
+        orig_read_text = Path.read_text
+        fail_read = [True]
+
+        def flaky_read_text(path_self, *args, **kwargs):
+            if path_self == storage and fail_read[0]:
+                raise OSError("transient I/O error")
+            return orig_read_text(path_self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", flaky_read_text)
+        with caplog.at_level(logging.WARNING):
+            mgr = SessionManager(storage_path=storage)
+        assert mgr.sessions == {}
+        assert any("Could not read session store" in rec.message for rec in caplog.records)
+
+        # Transient error clears; next read retries and recovers persisted session
+        fail_read[0] = False
+        recovered = mgr.get_session(sid)
+        assert recovered is not None
+        assert recovered.session_id == sid
+        assert recovered.system_prompt == "Persisted"
+        assert list(tmp_path.glob("sessions.json.corrupt-*")) == []
+
+    def test_persistent_oserror_on_read_backs_up_before_replace(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """A persistent OSError on a regular file marks it unreadable so write backs it up first."""
+        storage = tmp_path / "sessions.json"
+        original_content = json.dumps({"version": 1, "sessions": {}})
+        storage.write_text(original_content, encoding="utf-8")
+
+        orig_read_text = Path.read_text
+
+        def failing_read_text(path_self, *args, **kwargs):
+            if path_self == storage:
+                raise OSError("persistent read failure")
+            return orig_read_text(path_self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", failing_read_text)
+        with caplog.at_level(logging.WARNING):
+            mgr = SessionManager(storage_path=storage)
+            assert mgr.sessions == {}
+            sid = mgr.create_session(model="~openai/gpt-sol-latest")
+        monkeypatch.undo()
+
+        backups = list(tmp_path.glob("sessions.json.corrupt-*"))
+        assert len(backups) == 1
+        assert backups[0].read_text(encoding="utf-8") == original_content
+
+        persisted = json.loads(storage.read_text(encoding="utf-8"))
+        assert persisted["version"] == 1
+        assert set(persisted["sessions"].keys()) == {sid}
+        assert any("Backed up unreadable session store" in rec.message for rec in caplog.records)
+
+    def test_monotonic_private_only_survives_disk_reload(self, tmp_path, monkeypatch):
+        """An in-memory private_only=True upgrade is never downgraded by a stale disk reload."""
+        storage = tmp_path / "sessions.json"
+        mgr = SessionManager(storage_path=storage)
+        sid = mgr.create_session(model="~openai/gpt-sol-latest", private_only=False)
+
+        def failing_replace(src, dst):
+            raise OSError("simulated replace failure")
+
+        monkeypatch.setattr("etzah.services.session_manager.os.replace", failing_replace)
+        mgr.mark_private(sid)
+        monkeypatch.undo()
+
+        assert mgr.sessions[sid].private_only is True
+        disk_before = json.loads(storage.read_text(encoding="utf-8"))
+        assert disk_before["sessions"][sid]["private_only"] is False
+
+        # Another manager writes a sibling session, changing file stat while keeping sid non-private on disk
+        other = SessionManager(storage_path=storage)
+        sid_other = other.create_session(model="model-sibling")
+
+        reloaded = mgr.get_session(sid)
+        assert reloaded is not None
+        assert reloaded.private_only is True
+        assert mgr.get_session(sid_other) is not None
+
+    def test_post_call_turn_limit_prevents_concurrent_overshoot(self, tmp_path):
+        """Post-call lock re-checks max_turns_per_session after reload so concurrent calls cannot overshoot."""
+        storage = tmp_path / "sessions.json"
+        mgr_a = SessionManager(max_turns_per_session=2, storage_path=storage)
+        mgr_b = SessionManager(max_turns_per_session=2, storage_path=storage)
+        sid = mgr_a.create_session(model="~openai/gpt-sol-latest")
+
+        mock_b = Mock()
+        mock_b.generate_content.return_value = ("Reply B", "openai/gpt-5")
+
+        def fake_generate(prompt, **kwargs):
+            mgr_b.send_message(sid, "Message B", mock_b)
+            return ("Reply A", "openai/gpt-5")
+
+        mock_a = Mock()
+        mock_a.generate_content.side_effect = fake_generate
+
+        with pytest.raises(ValueError, match="maximum"):
+            mgr_a.send_message(sid, "Message A", mock_a)
+
+        reloaded = SessionManager(max_turns_per_session=2, storage_path=storage).get_session(sid)
+        assert reloaded is not None
+        assert len(reloaded.turns) == 2
+        assert [(t.role, t.content) for t in reloaded.turns] == [
+            ("user", "Message B"),
+            ("assistant", "Reply B"),
+        ]
+
+    def test_post_call_turn_limit_preserves_private_upgrade_and_in_memory_check(
+        self, tmp_path, monkeypatch
+    ):
+        """Hitting post-call turn limit persists a private_only upgrade and also guards in-memory sessions."""
+        storage = tmp_path / "sessions.json"
+        mgr_a = SessionManager(max_turns_per_session=2, storage_path=storage)
+        mgr_b = SessionManager(max_turns_per_session=2, storage_path=storage)
+        sid = mgr_a.create_session(model="~openai/gpt-sol-latest", private_only=False)
+
+        # Fail the pre-call mark_private save so disk still has private_only=False when mgr_b writes
+        orig_replace = os.replace
+        fail_once = [True]
+
+        def fail_first_replace(src, dst):
+            if fail_once[0]:
+                fail_once[0] = False
+                raise OSError("transient save error")
+            return orig_replace(src, dst)
+
+        monkeypatch.setattr("etzah.services.session_manager.os.replace", fail_first_replace)
+
+        mock_b = Mock()
+        mock_b.generate_content.return_value = ("Reply B", "openai/gpt-5")
+
+        def fake_generate(prompt, **kwargs):
+            mgr_b.send_message(sid, "Message B", mock_b)
+            return ("Reply A", "openai/gpt-5")
+
+        mock_a = Mock()
+        mock_a.generate_content.side_effect = fake_generate
+
+        with pytest.raises(ValueError, match="maximum"):
+            mgr_a.send_message(sid, "Message A", mock_a, private_only=True)
+
+        reloaded = SessionManager(max_turns_per_session=2, storage_path=storage).get_session(sid)
+        assert reloaded is not None
+        assert len(reloaded.turns) == 2
+        assert reloaded.private_only is True
+
+        # In-memory SessionManager (storage_path=None) also enforces post-call turn limit
+        mem_mgr = SessionManager(max_turns_per_session=2)
+        mem_sid = mem_mgr.create_session(model="~openai/gpt-sol-latest")
+        mem_inner = Mock()
+        mem_inner.generate_content.return_value = ("Inner reply", "openai/gpt-5")
+
+        def mem_fake_generate(prompt, **kwargs):
+            mem_mgr.send_message(mem_sid, "Inner msg", mem_inner)
+            return ("Outer reply", "openai/gpt-5")
+
+        mem_outer = Mock()
+        mem_outer.generate_content.side_effect = mem_fake_generate
+
+        with pytest.raises(ValueError, match="maximum"):
+            mem_mgr.send_message(mem_sid, "Outer msg", mem_outer)
+        assert len(mem_mgr.sessions[mem_sid].turns) == 2
+
+    def test_file_lock_timeout_logs_warning_and_proceeds_best_effort(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """Holding LOCK_EX past LOCK_WAIT_SECONDS logs a timeout warning and proceeds best-effort."""
+        storage = tmp_path / "sessions.json"
+        lock_path = Path(f"{storage}.lock")
+        monkeypatch.setattr("etzah.services.session_manager.LOCK_WAIT_SECONDS", 0.1)
+
+        mgr = SessionManager(storage_path=storage)
+        held_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(held_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with caplog.at_level(logging.WARNING):
+                sid = mgr.create_session(model="~openai/gpt-sol-latest")
+        finally:
+            try:
+                fcntl.flock(held_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(held_fd)
+
+        assert any("Timed out waiting" in rec.message for rec in caplog.records)
+        assert mgr.get_session(sid) is not None
+        assert SessionManager(storage_path=storage).get_session(sid) is not None

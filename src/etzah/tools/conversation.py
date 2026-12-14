@@ -1,6 +1,5 @@
 """Tools for multi-turn conversations with AI models."""
 
-import contextlib
 import logging
 import os
 from pathlib import Path
@@ -39,6 +38,16 @@ def get_session_manager():
 
         _session_manager = SessionManager(storage_path=_default_sessions_path())
     return _session_manager
+
+
+def _cleanup_session(session_manager: Any, session_id: str) -> None:
+    """Best-effort cleanup of a newly created session on startup error."""
+    try:
+        session_manager.end_session(session_id)
+    except ValueError:
+        pass
+    except Exception as e:
+        logger.warning(f"Failed to clean up session {session_id}: {e}")
 
 
 class StartConversationTool(MCPTool):
@@ -121,14 +130,12 @@ class StartConversationTool(MCPTool):
 
             if initial_message is not None:
                 if not isinstance(initial_message, str) or not initial_message.strip():
-                    with contextlib.suppress(ValueError):
-                        session_manager.end_session(session_id)
+                    _cleanup_session(session_manager, session_id)
                     return ToolOutput(
                         success=False, error="initial_message must be a non-empty string"
                     )
                 if not model_manager:
-                    with contextlib.suppress(ValueError):
-                        session_manager.end_session(session_id)
+                    _cleanup_session(session_manager, session_id)
                     return ToolOutput(success=False, error="Model manager not available")
                 try:
                     response, _model_used = session_manager.send_message(
@@ -138,8 +145,7 @@ class StartConversationTool(MCPTool):
                         private_only=private_only,
                     )
                 except Exception as e:
-                    with contextlib.suppress(ValueError):
-                        session_manager.end_session(session_id)
+                    _cleanup_session(session_manager, session_id)
                     return ToolOutput(success=False, error=f"Initial message failed: {e}")
                 result_lines.extend(
                     [

@@ -354,6 +354,25 @@ class TestObservabilityHelpers:
         _, _, _, _, mixed_err, _ = summarize_trace(mixed_errors)
         assert mixed_err == "multiple"
 
+        partial_errors = [
+            LLMCallRecord(
+                model="openai/gpt-5",
+                route="openrouter",
+                duration_ms=5.0,
+                result="error",
+                error_type="RateLimitError",
+            ),
+            LLMCallRecord(
+                model="google/gemini-4-carbon",
+                route="openrouter",
+                duration_ms=6.0,
+                result="ok",
+                error_type=None,
+            ),
+        ]
+        _, _, _, _, partial_err, _ = summarize_trace(partial_errors)
+        assert partial_err == "RateLimitError"
+
     def test_log_tool_call_swallows_emit_exception(self):
         with patch("etzah.core.observability.logger.info", side_effect=RuntimeError("boom")):
             payload = log_tool_call(
@@ -365,6 +384,24 @@ class TestObservabilityHelpers:
             )
         assert payload["tool"] == "ask"
         assert payload["result"] == "ok"
+
+    def test_log_tool_call_warns_on_serialization_failure(self, caplog):
+        caplog.set_level(logging.WARNING, logger=OBS_LOGGER)
+        payload = log_tool_call(
+            tool="ask",
+            model="openai/gpt-5",
+            route="openrouter",
+            duration_ms=1.0,
+            result="ok",
+            calls=[{"unserializable": object()}],
+        )
+        assert payload["tool"] == "ask"
+        assert payload["result"] == "ok"
+        assert any(
+            rec.levelno == logging.WARNING
+            and "tool_call serialization failed for ask: TypeError" in rec.getMessage()
+            for rec in caplog.records
+        )
 
 
 class TestRouteObservability:
@@ -952,3 +989,99 @@ class TestOrchestratorObservability:
         assert glm_calls[0]["route"] == "zai-plan->openrouter"
         assert glm_calls[0]["result"] == "ok"
         assert glm_calls[0]["fallback"] is True
+
+    @pytest.mark.asyncio
+    @patch("etzah.manager.OpenRouterProvider")
+    async def test_private_only_debate_marks_each_subcall_private_only(self, or_cls, caplog):
+        caplog.set_level(logging.INFO, logger=OBS_LOGGER)
+        or_cls.return_value.generate.side_effect = lambda prompt, model, **kwargs: LLMResponse(
+            content="private reply", model=model.lstrip("~")
+        )
+        manager = ModelManager(api_key="fake-or-key")
+        orch = _make_orchestrator(manager, DebateTool())
+
+        with patch("etzah._server_instance", SimpleNamespace(model_manager=manager)):
+            out = await orch.execute_tool(
+                "debate",
+                {
+                    "topic": "Private architecture check",
+                    "models": ["~openai/gpt-sol-latest", "mistralai/mistral-large-4-0"],
+                    "rounds": 1,
+                    "private_only": True,
+                },
+            )
+
+        assert out.success is True
+        entries = extract_tool_calls(caplog)
+        assert len(entries) == 1
+        entry = entries[0]
+        assert entry["tool"] == "debate"
+        assert entry["private_only"] is True
+        assert isinstance(entry["calls"], list) and len(entry["calls"]) == 3
+        assert all(call.get("private_only") is True for call in entry["calls"])
+
+    @pytest.mark.asyncio
+    @patch("etzah.manager.OpenRouterProvider")
+    async def test_multi_call_error_type_on_all_failed_and_omitted_on_partial_success(
+        self, or_cls, caplog
+    ):
+        caplog.set_level(logging.INFO, logger=OBS_LOGGER)
+
+        class _FaultTolerantMultiCallTool(MCPTool):
+            def __init__(self, mgr: ModelManager, models: list[str]):
+                self._mgr = mgr
+                self._models = models
+
+            @property
+            def name(self) -> str:
+                return "multi_check"
+
+            @property
+            def description(self) -> str:
+                return "Fault-tolerant multi-call tool"
+
+            @property
+            def input_schema(self) -> dict[str, Any]:
+                return {"type": "object", "properties": {}}
+
+            async def execute(self, parameters: dict[str, Any]) -> ToolOutput:
+                outputs: list[str] = []
+                for model_id in self._models:
+                    try:
+                        text, _ = self._mgr.generate_content("hi", model=model_id)
+                        outputs.append(text)
+                    except LLMProviderError:
+                        continue
+                if outputs:
+                    return ToolOutput(success=True, result="\n".join(outputs))
+                return ToolOutput(success=False, error="all models failed")
+
+        manager = ModelManager(api_key="fake-or-key")
+        tool = _FaultTolerantMultiCallTool(
+            manager, ["~openai/gpt-sol-latest", "mistralai/mistral-large-4-0"]
+        )
+        orch = _make_orchestrator(manager, tool)
+
+        or_cls.return_value.generate.side_effect = [
+            RateLimitError("rate limited"),
+            LLMProviderError("server error", provider="openrouter"),
+        ]
+        out_all_fail = await orch.execute_tool("multi_check", {})
+        assert out_all_fail.success is False
+        entries = extract_tool_calls(caplog)
+        assert len(entries) == 1
+        assert entries[0]["result"] == "error"
+        assert entries[0]["error_type"] == "multiple"
+
+        caplog.clear()
+        or_cls.return_value.generate.side_effect = [
+            RateLimitError("rate limited"),
+            LLMResponse(content="ok reply", model="mistralai/mistral-large-4-0"),
+        ]
+        out_partial = await orch.execute_tool("multi_check", {})
+        assert out_partial.success is True
+        entries = extract_tool_calls(caplog)
+        assert len(entries) == 1
+        assert entries[0]["result"] == "ok"
+        assert "error_type" not in entries[0]
+        assert any(c.get("error_type") == "RateLimitError" for c in entries[0]["calls"])

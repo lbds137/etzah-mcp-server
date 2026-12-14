@@ -2,7 +2,7 @@
 
 This module provides curated metadata about models to help users choose
 the right model for their task. Data reflects benchmarks and OpenRouter
-listings as of September 2026.
+listings as of December 2026.
 
 Anthropic models are deliberately absent: the caller is Claude Code, which
 can spawn its own Claude review agents, so etzah is for perspectives from
@@ -52,11 +52,11 @@ class ModelMetadata:
     recommended_for: list[str] = field(default_factory=list)
 
 
-# Curated model registry, refreshed 2026-09-23.
+# Curated model registry, refreshed 2026-12-13.
 #
 # Keys are OpenRouter's floating "~vendor/family-latest" aliases where one
 # exists, so a vendor's next release is picked up without editing this file.
-# The comment beside each alias names the model it resolved to on 2026-09-23,
+# The comment beside each alias names the model it resolved to on 2026-12-13,
 # and claims about a specific release name that release, so a claim that an
 # alias has moved past reads as dated rather than wrong. Prices stay out of
 # alias entries: list_models shows live pricing.
@@ -71,11 +71,11 @@ class ModelMetadata:
 # window, input modalities) and on the vendor's own tiering. A model's headline
 # context_length on OpenRouter is the largest window any one provider serves
 # (GLM-5.3 shows 1.3M because of one host; Z.ai serves 1M), so windows here
-# come from the per-provider /endpoints listing (measured 2026-09-24;
+# come from the per-provider /endpoints listing (measured 2026-12-13;
 # `make check-models` reports drift).
 MODEL_REGISTRY: dict[str, ModelMetadata] = {
     # === OpenAI ===
-    "~openai/gpt-astra-latest": ModelMetadata(  # gpt-6-astra
+    "~openai/gpt-astra-latest": ModelMetadata(  # gpt-6.3-astra
         model_class=ModelClass.DEEP,
         context_window=1_050_000,
         strengths={
@@ -90,7 +90,7 @@ MODEL_REGISTRY: dict[str, ModelMetadata] = {
         notes="GPT-6 Astra's 96.1% GPQA Diamond is vendor-reported",
         recommended_for=["complex_reasoning", "deep_research", "coding"],
     ),
-    "~openai/gpt-sol-latest": ModelMetadata(  # gpt-6-sol
+    "~openai/gpt-sol-latest": ModelMetadata(  # gpt-6.2-sol
         model_class=ModelClass.PRO,
         context_window=1_050_000,
         strengths={
@@ -177,7 +177,7 @@ MODEL_REGISTRY: dict[str, ModelMetadata] = {
         notes="DeepSeek V4 Pro leads open models on SWE-bench Verified (80.6%)",
         recommended_for=["coding", "code_review", "cost_effective"],
     ),
-    "~deepseek/deepseek-flash-latest": ModelMetadata(  # deepseek-v4.1-flash
+    "~deepseek/deepseek-flash-latest": ModelMetadata(  # deepseek-v4.1-flash-1017
         model_class=ModelClass.FLASH,
         context_window=1_048_576,
         strengths={
@@ -206,7 +206,7 @@ MODEL_REGISTRY: dict[str, ModelMetadata] = {
         recommended_for=["creative", "frontend", "coding", "second_opinion"],
     ),
     # === Z.ai ===
-    "~z-ai/glm-latest": ModelMetadata(  # glm-5.3
+    "~z-ai/glm-latest": ModelMetadata(  # glm-5.4
         model_class=ModelClass.PRO,
         context_window=1_048_576,
         strengths={
@@ -233,7 +233,7 @@ MODEL_REGISTRY: dict[str, ModelMetadata] = {
         recommended_for=["quick_tasks", "quick_vision", "cost_effective"],
     ),
     # === Qwen (no alias on OpenRouter, pinned) ===
-    "qwen/qwen3.8-max-0902": ModelMetadata(
+    "qwen/qwen4-max": ModelMetadata(
         model_class=ModelClass.PRO,
         context_window=1_000_000,
         strengths={
@@ -243,23 +243,24 @@ MODEL_REGISTRY: dict[str, ModelMetadata] = {
             TaskType.LONG_CONTEXT: "A",
             TaskType.GENERAL: "A",
         },
-        description="Alibaba's 2.4T MoE flagship; takes text, image and video",
-        notes="$2/$6 per M tokens, 1M context",
+        description="Alibaba's Qwen4 flagship; takes text, image and video",
+        notes="$1.425/$4.275 per M tokens, 1M context",
         recommended_for=["vision", "multilingual", "general"],
     ),
-    "qwen/qwen3.8-flash": ModelMetadata(
+    "qwen/qwen4-35b-a3b": ModelMetadata(
         model_class=ModelClass.FLASH,
-        context_window=1_000_000,
+        context_window=1_048_576,
         strengths={
             TaskType.CODING: "B",
             TaskType.VISION: "A",
             TaskType.GENERAL: "B",
         },
-        description="Cheap multimodal reasoning tier; long-video and document analysis",
+        description="Alibaba's open-weight Qwen4 multimodal tier; takes text, image and video",
+        notes="$0.024/$0.144 per M tokens, 1M context",
         recommended_for=["quick_vision", "video", "cost_effective"],
     ),
     # === MiniMax (no alias on OpenRouter, pinned) ===
-    "minimax/minimax-m3": ModelMetadata(
+    "minimax/minimax-m4": ModelMetadata(
         model_class=ModelClass.PRO,
         context_window=1_000_000,
         strengths={
@@ -268,20 +269,22 @@ MODEL_REGISTRY: dict[str, ModelMetadata] = {
             TaskType.LONG_CONTEXT: "A",
             TaskType.GENERAL: "A",
         },
-        description="Multimodal model for long agentic work; 1M context at $0.30/$1.20",
+        description="Open-weight multimodal model for long agentic work; 1M context at $0.80/$3.10",
         recommended_for=["coding", "cost_effective"],
     ),
     # === Mistral (no alias on OpenRouter, pinned) ===
-    "mistralai/mistral-medium-3-5": ModelMetadata(
+    "mistralai/mistral-large-4-0": ModelMetadata(
         model_class=ModelClass.PRO,
-        context_window=262_144,
+        context_window=1_048_576,
         strengths={
             TaskType.CODING: "A",
-            TaskType.REASONING: "B",
+            TaskType.REASONING: "A",
+            TaskType.VISION: "A",
+            TaskType.LONG_CONTEXT: "A",
             TaskType.GENERAL: "A",
         },
-        description="Dense 128B European model; 262K context",
-        recommended_for=["multilingual", "general"],
+        description="Frontier multimodal European model; 1M context at $0.70/$2.10",
+        recommended_for=["multilingual", "reasoning", "general"],
     ),
 }
 
@@ -322,7 +325,7 @@ TASK_RECOMMENDATIONS: dict[TaskType, list[str]] = {
     # the input modalities OpenRouter lists
     TaskType.VISION: [
         "google/gemini-4-carbon",  # text, image, video, audio
-        "qwen/qwen3.8-max-0902",  # text, image, video
+        "qwen/qwen4-max",  # text, image, video
         "~moonshotai/kimi-latest",  # text, image, video
         "google/gemini-4-hydrogen",  # text, image, video, audio
     ],
@@ -349,10 +352,10 @@ TASK_RECOMMENDATIONS: dict[TaskType, list[str]] = {
 # Free tier recommendations. Free routes churn fastest of all; check them with
 # scripts/check_models.py.
 FREE_TIER_MODELS = [
-    "qwen/qwen3.8-27b:free",  # 262K, text/image/video
     "google/gemma-4-31b-it:free",  # 262K, text/image/video
+    "meta/muse-ember-1.1:free",  # 1M, text/image/video/file/audio
+    "nvidia/nemotron-3.5-super-vl:free",  # 1M, text/image/video
     "nvidia/nemotron-3-ultra-550b-a55b:free",  # 1M, text
-    "z-ai/glm-5.2:free",  # only 32K on the free route
 ]
 
 
@@ -375,8 +378,8 @@ def get_model_metadata(model_id: str) -> ModelMetadata | None:
         return MODEL_REGISTRY[base_id]
 
     # Try fuzzy match: an alias typed without its "~", or an ID that extends a
-    # registry key. Not the reverse: "mistral-medium-3" is a different, older
-    # model than the "mistral-medium-3-5" key it is a prefix of.
+    # registry key. Not the reverse: "mistral-large-4" is a different, older
+    # model than the "mistral-large-4-0" key it is a prefix of.
     model_lower = model_id.lower().lstrip("~")
     for reg_id, metadata in MODEL_REGISTRY.items():
         if reg_id.lower().lstrip("~") in model_lower:

@@ -247,7 +247,7 @@ class TestGetModelMetadata:
 
     def test_with_version_suffix(self):
         """Test getting metadata with version suffix."""
-        metadata = get_model_metadata("qwen/qwen3.8-max-0902:batch")
+        metadata = get_model_metadata("qwen/qwen4-max:batch")
         assert metadata is not None
         assert metadata.model_class == ModelClass.PRO
 
@@ -258,7 +258,7 @@ class TestGetModelMetadata:
 
     def test_older_model_does_not_borrow_newer_key(self):
         """Test a model whose ID is a prefix of a registry key doesn't get its metadata."""
-        assert get_model_metadata("mistralai/mistral-medium-3") is None
+        assert get_model_metadata("mistralai/mistral-large-4") is None
 
     def test_unknown_model_returns_none(self):
         """Test unknown model returns None."""

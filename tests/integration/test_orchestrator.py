@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from etzah.core.observability import MAX_LOGGED_MODEL_LEN
 from etzah.core.orchestrator import ConversationOrchestrator
 from etzah.core.registry import ToolRegistry
 from etzah.services.cache import ResponseCache
@@ -286,7 +287,7 @@ class TestConversationOrchestrator:
 
     @pytest.mark.asyncio
     async def test_execute_tool_handles_unhashable_tool_names(self, setup_orchestrator, caplog):
-        """Direct calls with unhashable tool names return ToolOutput(success=False) and log UnknownTool."""
+        """Direct calls with non-string/unhashable tool names log InvalidParameter."""
         caplog.set_level(logging.INFO, logger="etzah.core.observability")
         orchestrator, _, _, _ = setup_orchestrator
 
@@ -297,7 +298,7 @@ class TestConversationOrchestrator:
             assert isinstance(res, ToolOutput)
             assert res.success is False
             assert res.tool_name == expected_name
-            assert "Unknown tool:" in (res.error or "")
+            assert res.error == "Tool name must be a string"
 
         records = [
             json.loads(rec.getMessage()[len("tool_call ") :])
@@ -310,10 +311,30 @@ class TestConversationOrchestrator:
             records[0]["route"],
             records[0]["result"],
             records[0]["error_type"],
-        ) == ("['bad']", "none", "error", "UnknownTool")
+        ) == ("['bad']", "none", "error", "InvalidParameter")
         assert (
             records[1]["tool"],
             records[1]["route"],
             records[1]["result"],
             records[1]["error_type"],
-        ) == ("{'k': 'v'}", "none", "error", "UnknownTool")
+        ) == ("{'k': 'v'}", "none", "error", "InvalidParameter")
+
+    @pytest.mark.asyncio
+    async def test_execute_tool_truncates_oversized_unknown_and_non_string_tool_names(
+        self, setup_orchestrator
+    ):
+        """Oversized unknown or non-string tool names are truncated in ToolOutput and error text."""
+        orchestrator, _, _, _ = setup_orchestrator
+
+        long_unknown = "x" * 400
+        res_unknown = await orchestrator.execute_tool(long_unknown, {})
+        assert res_unknown.success is False
+        assert res_unknown.tool_name == "x" * MAX_LOGGED_MODEL_LEN
+        assert res_unknown.error == f"Unknown tool: {'x' * MAX_LOGGED_MODEL_LEN}"
+
+        long_non_str = {"k": "v" * 400}
+        res_non_str = await orchestrator.execute_tool(long_non_str, {})
+        assert res_non_str.success is False
+        assert res_non_str.tool_name is not None
+        assert len(res_non_str.tool_name) == MAX_LOGGED_MODEL_LEN
+        assert res_non_str.error == "Tool name must be a string"

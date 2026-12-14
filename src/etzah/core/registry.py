@@ -85,13 +85,13 @@ class ToolRegistry:
         except Exception as e:
             logger.error(f"Failed to register tool {tool_class.__name__}: {e}")
 
-    def get_tool(self, name: str) -> MCPTool | None:
+    def get_tool(self, name: object) -> MCPTool | None:
         """Get a tool instance by name."""
         if not isinstance(name, str):
             return None
         return self._tools.get(name)
 
-    def get_tool_class(self, name: str) -> type[MCPTool] | None:
+    def get_tool_class(self, name: object) -> type[MCPTool] | None:
         """Get a tool class by name."""
         if not isinstance(name, str):
             return None

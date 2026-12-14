@@ -315,6 +315,57 @@ class TestObservabilityHelpers:
         assert len(entries[1]["tool"]) == MAX_LOGGED_MODEL_LEN
         assert entries[1]["tool"].startswith("{'k': 'vvv")
 
+    def test_summarize_trace_many_surfaces_error_type(self):
+        shared_errors = [
+            LLMCallRecord(
+                model="openai/gpt-5",
+                route="openrouter",
+                duration_ms=5.0,
+                result="error",
+                error_type="RateLimitError",
+            ),
+            LLMCallRecord(
+                model="z-ai/glm-5.3",
+                route="zai-plan",
+                duration_ms=6.0,
+                result="error",
+                error_type="RateLimitError",
+            ),
+        ]
+        _, _, _, _, shared_err, _ = summarize_trace(shared_errors)
+        assert shared_err == "RateLimitError"
+
+        mixed_errors = [
+            LLMCallRecord(
+                model="openai/gpt-5",
+                route="openrouter",
+                duration_ms=5.0,
+                result="error",
+                error_type="RateLimitError",
+            ),
+            LLMCallRecord(
+                model="google/gemini-4-carbon",
+                route="agy-cli",
+                duration_ms=6.0,
+                result="error",
+                error_type="CLITimeoutError",
+            ),
+        ]
+        _, _, _, _, mixed_err, _ = summarize_trace(mixed_errors)
+        assert mixed_err == "multiple"
+
+    def test_log_tool_call_swallows_emit_exception(self):
+        with patch("etzah.core.observability.logger.info", side_effect=RuntimeError("boom")):
+            payload = log_tool_call(
+                tool="ask",
+                model="openai/gpt-5",
+                route="openrouter",
+                duration_ms=1.0,
+                result="ok",
+            )
+        assert payload["tool"] == "ask"
+        assert payload["result"] == "ok"
+
 
 class TestRouteObservability:
     """Verify every ModelManager route, fallback, and gate emits the exact expected log."""

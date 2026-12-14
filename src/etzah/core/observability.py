@@ -125,7 +125,10 @@ def summarize_trace(
     fallback = any(r.fallback for r in records)
     any_private = any(r.private_only for r in records)
     calls = [r.to_dict() for r in records]
-    error_type = None
+    unique_errors = list(dict.fromkeys(r.error_type for r in records if r.error_type))
+    error_type = (
+        unique_errors[0] if len(unique_errors) == 1 else ("multiple" if unique_errors else None)
+    )
     return (model, route, fallback, any_private, error_type, calls)
 
 
@@ -158,5 +161,8 @@ def log_tool_call(
     if calls is not None:
         payload["calls"] = calls
 
-    logger.info("tool_call %s", json.dumps(payload, separators=(",", ":")))
+    try:
+        logger.info("tool_call %s", json.dumps(payload, separators=(",", ":")))
+    except Exception:
+        pass
     return payload

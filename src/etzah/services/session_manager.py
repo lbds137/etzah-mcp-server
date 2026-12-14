@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 STORAGE_VERSION = 1
 # Short wait: the lock only wraps local JSON I/O (never LLM calls), bounding event-loop blocking.
+# On timeout, _file_lock logs a warning and proceeds unlocked (best-effort) rather than failing the
+# request, trading strict cross-process serialization for liveness if a lock holder stalls.
 LOCK_WAIT_SECONDS = 1.0
 _VALID_ROLES = frozenset({"user", "assistant"})
 
@@ -100,8 +102,9 @@ class SessionManager:
             Path(storage_path).expanduser() if storage_path is not None else None
         )
         self._last_stat: tuple[int, int, int] | None = None
+        self._last_read_error_stat: tuple[int, int, int] | None = None
         self._unreadable_on_disk: bool = False
-        self._private_upgraded_on_reload: set[str] = set()
+        self._pending_private_persist: set[str] = set()
         if self.storage_path is not None:
             self._sync_from_disk()
 
@@ -273,8 +276,9 @@ class SessionManager:
         if current_stat is None:
             self.sessions = {}
             self._last_stat = None
+            self._last_read_error_stat = None
             self._unreadable_on_disk = False
-            self._private_upgraded_on_reload.clear()
+            self._pending_private_persist.clear()
             return
 
         try:
@@ -282,20 +286,28 @@ class SessionManager:
         except FileNotFoundError:
             self.sessions = {}
             self._last_stat = None
+            self._last_read_error_stat = None
             self._unreadable_on_disk = False
-            self._private_upgraded_on_reload.clear()
+            self._pending_private_persist.clear()
             return
         except UnicodeDecodeError as e:
             logger.warning(f"Corrupt encoding in session store {self.storage_path}: {e}")
             self.sessions = {}
             self._last_stat = current_stat
+            self._last_read_error_stat = None
             self._unreadable_on_disk = True
-            self._private_upgraded_on_reload.clear()
+            self._pending_private_persist.clear()
             return
         except OSError as e:
-            logger.warning(f"Could not read session store {self.storage_path}: {e}")
+            if current_stat != self._last_read_error_stat:
+                logger.warning(f"Could not read session store {self.storage_path}: {e}")
+                self._last_read_error_stat = current_stat
+            else:
+                logger.debug(f"Could not read session store {self.storage_path}: {e}")
             self._unreadable_on_disk = True
             return
+
+        self._last_read_error_stat = None
 
         try:
             data = json.loads(raw_text)
@@ -304,7 +316,7 @@ class SessionManager:
             self.sessions = {}
             self._last_stat = current_stat
             self._unreadable_on_disk = True
-            self._private_upgraded_on_reload.clear()
+            self._pending_private_persist.clear()
             return
 
         if not isinstance(data, dict):
@@ -312,7 +324,7 @@ class SessionManager:
             self.sessions = {}
             self._last_stat = current_stat
             self._unreadable_on_disk = True
-            self._private_upgraded_on_reload.clear()
+            self._pending_private_persist.clear()
             return
 
         version = data.get("version")
@@ -321,7 +333,7 @@ class SessionManager:
             self.sessions = {}
             self._last_stat = current_stat
             self._unreadable_on_disk = True
-            self._private_upgraded_on_reload.clear()
+            self._pending_private_persist.clear()
             return
 
         raw_sessions = data.get("sessions")
@@ -330,7 +342,7 @@ class SessionManager:
             self.sessions = {}
             self._last_stat = current_stat
             self._unreadable_on_disk = True
-            self._private_upgraded_on_reload.clear()
+            self._pending_private_persist.clear()
             return
 
         loaded: dict[str, ConversationSession] = {}
@@ -347,18 +359,18 @@ class SessionManager:
             )[: max(0, self.max_sessions)]
             loaded = dict(keep)
 
-        upgraded_private_ids: set[str] = set()
+        pending_private_ids: set[str] = set()
         for sid, sess in loaded.items():
             prev = self.sessions.get(sid)
             if prev is not None and prev.private_only:
                 if not sess.private_only:
-                    upgraded_private_ids.add(sid)
+                    pending_private_ids.add(sid)
                 sess.private_only = True
 
         self.sessions = loaded
         self._last_stat = current_stat
         self._unreadable_on_disk = False
-        self._private_upgraded_on_reload = upgraded_private_ids
+        self._pending_private_persist = pending_private_ids
 
     def _reload_if_changed_locked(self) -> None:
         """Reload from disk if the file stat changed since last sync (caller holds lock)."""
@@ -379,10 +391,10 @@ class SessionManager:
         with self._file_lock(exclusive=False):
             self._reload_if_changed_locked()
 
-    def _save_to_disk_locked(self) -> None:
+    def _save_to_disk_locked(self) -> bool:
         """Atomically persist all sessions to disk with 0o600 permissions (caller holds lock)."""
         if self.storage_path is None:
-            return
+            return True
         payload = {
             "version": STORAGE_VERSION,
             "sessions": {sid: self._serialize_session(sess) for sid, sess in self.sessions.items()},
@@ -416,9 +428,11 @@ class SessionManager:
                     )
             os.replace(tmp_path, self.storage_path)
             tmp_path = None
+            self._pending_private_persist.clear()
+            self._last_read_error_stat = None
             self._unreadable_on_disk = False
-            self._private_upgraded_on_reload.clear()
             self._last_stat = self._stat_storage()
+            return True
         except (OSError, TypeError, ValueError) as e:
             logger.warning(f"Could not save sessions to {self.storage_path}: {e}")
             if not self.storage_path.exists():
@@ -428,6 +442,7 @@ class SessionManager:
                     os.unlink(tmp_path)
                 except OSError:
                     pass
+            return False
         except BaseException:
             if tmp_path is not None:
                 try:
@@ -477,7 +492,8 @@ class SessionManager:
             while len(self.sessions) >= self.max_sessions and self.sessions:
                 self._cleanup_oldest_session()
             self.sessions[session_id] = new_session
-            self._save_to_disk_locked()
+            if not self._save_to_disk_locked() and private_only:
+                self._pending_private_persist.add(session_id)
 
         logger.info(
             f"Created session {session_id} with model {model} (private_only={private_only})"
@@ -491,10 +507,11 @@ class SessionManager:
             session = self.sessions.get(session_id)
             if not session:
                 raise ValueError(f"Session {session_id} not found")
-            if session.private_only:
+            if session.private_only and session_id not in self._pending_private_persist:
                 return
             session.private_only = True
-            self._save_to_disk_locked()
+            if not self._save_to_disk_locked():
+                self._pending_private_persist.add(session_id)
 
     def get_session(self, session_id: str) -> ConversationSession | None:
         """Get a session by ID."""
@@ -540,7 +557,9 @@ class SessionManager:
         effective_private = session.private_only or private_only
         if effective_private and not is_model_private_allowed(session.model, model_manager):
             raise ValueError(f"Session model '{session.model}' is excluded when private_only=True")
-        if private_only and not session.private_only:
+        if effective_private and (
+            not session.private_only or session_id in self._pending_private_persist
+        ):
             self.mark_private(session_id)
             session = self.sessions[session_id]
 
@@ -564,10 +583,11 @@ class SessionManager:
                 current = self.sessions.get(session_id)
                 if current is not None:
                     disk_was_private = (
-                        current.private_only and session_id not in self._private_upgraded_on_reload
+                        current.private_only and session_id not in self._pending_private_persist
                     )
                     if effective_private and not current.private_only:
                         current.private_only = True
+                        self._pending_private_persist.add(session_id)
                     if len(current.turns) >= self.max_turns_per_session:
                         if effective_private and not disk_was_private:
                             self._save_to_disk_locked()
@@ -681,6 +701,7 @@ class SessionManager:
 
             summary = session.get_summary() if summarize else f"Session {session_id} ended"
             del self.sessions[session_id]
+            self._pending_private_persist.discard(session_id)
             self._save_to_disk_locked()
         logger.info(f"Ended session {session_id}")
         return summary
@@ -695,6 +716,7 @@ class SessionManager:
         )
         logger.warning(f"Cleaning up oldest session {oldest_id} to make room")
         del self.sessions[oldest_id]
+        self._pending_private_persist.discard(oldest_id)
 
     def get_stats(self) -> dict[str, Any]:
         """Get session manager statistics."""

@@ -1013,8 +1013,7 @@ class TestSessionManagerPersistence:
         assert SessionManager(storage_path=storage).get_session(sid) is not None
 
     def test_post_call_turn_limit_file_backed_discards_response(self, tmp_path):
-        """File-backed post-call turn-limit errors use _inflight_limit_error and drop the reply."""
-        expected = "while this request was in flight; the model response was discarded"
+        """File-backed post-call turn-limit errors report the discarded response and drop it."""
         storage = tmp_path / "sessions.json"
         mgr_a = SessionManager(max_turns_per_session=2, storage_path=storage)
         mgr_b = SessionManager(max_turns_per_session=2, storage_path=storage)
@@ -1033,14 +1032,16 @@ class TestSessionManagerPersistence:
         with pytest.raises(ValueError) as exc_info:
             mgr_a.send_message(sid, "Message A", mock_a)
 
-        assert expected in str(exc_info.value)
-        assert str(exc_info.value) == mgr_a._inflight_limit_error(sid)
+        assert str(exc_info.value) == (
+            f"Session {sid} reached the maximum of 2 turns while this request was in flight; "
+            "the model response was discarded"
+        )
         reloaded = SessionManager(max_turns_per_session=2, storage_path=storage).get_session(sid)
         assert reloaded is not None
-        assert len(reloaded.turns) == 2
-        contents = [t.content for t in reloaded.turns]
-        assert "Reply A" not in contents
-        assert "Message A" not in contents
+        assert [(t.role, t.content) for t in reloaded.turns] == [
+            ("user", "Message B"),
+            ("assistant", "Reply B"),
+        ]
 
     def test_pre_call_turn_limit_error_omits_discarded_notice(self, tmp_path):
         """Pre-call turn-limit errors do not claim a model response was discarded."""
@@ -1059,8 +1060,7 @@ class TestSessionManagerPersistence:
         mock_mgr.generate_content.assert_not_called()
 
     def test_post_call_turn_limit_in_memory_discards_response(self):
-        """In-memory post-call turn-limit errors use _inflight_limit_error and drop the reply."""
-        expected = "while this request was in flight; the model response was discarded"
+        """In-memory post-call turn-limit errors report the discarded response and drop it."""
         mem_mgr = SessionManager(max_turns_per_session=2)
         mem_sid = mem_mgr.create_session(model="~openai/gpt-sol-latest")
         mem_inner = Mock()
@@ -1076,10 +1076,166 @@ class TestSessionManagerPersistence:
         with pytest.raises(ValueError) as exc_info:
             mem_mgr.send_message(mem_sid, "Outer msg", mem_outer)
 
-        assert expected in str(exc_info.value)
-        assert str(exc_info.value) == mem_mgr._inflight_limit_error(mem_sid)
+        assert str(exc_info.value) == (
+            f"Session {mem_sid} reached the maximum of 2 turns while this request was in flight; "
+            "the model response was discarded"
+        )
         turns = mem_mgr.sessions[mem_sid].turns
-        assert len(turns) == 2
-        contents = [t.content for t in turns]
-        assert "Outer reply" not in contents
-        assert "Outer msg" not in contents
+        assert [(t.role, t.content) for t in turns] == [
+            ("user", "Inner msg"),
+            ("assistant", "Inner reply"),
+        ]
+
+    def test_persistent_oserror_on_read_warns_once_per_stat(self, tmp_path, monkeypatch, caplog):
+        """Persistent OSError warns once per stat, logs DEBUG on repeats, and warns after change or recovery."""
+        storage = tmp_path / "sessions.json"
+        writer = SessionManager(storage_path=storage)
+        sid = writer.create_session(model="~openai/gpt-sol-latest", system_prompt="Persisted")
+        initial_body = storage.read_text(encoding="utf-8")
+
+        orig_read_text = Path.read_text
+        fail_read = [True]
+
+        def flaky_read_text(path_self, *args, **kwargs):
+            if path_self == storage and fail_read[0]:
+                raise OSError("persistent I/O error")
+            return orig_read_text(path_self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", flaky_read_text)
+
+        def read_error_records(level: int) -> list[logging.LogRecord]:
+            return [
+                rec
+                for rec in caplog.records
+                if rec.levelno == level and "Could not read session store" in rec.message
+            ]
+
+        with caplog.at_level(logging.DEBUG, logger="etzah.services.session_manager"):
+            # 1. First read on initial stat warns once
+            mgr = SessionManager(storage_path=storage)
+            assert len(read_error_records(logging.WARNING)) == 1
+            assert len(read_error_records(logging.DEBUG)) == 0
+
+            # 2. Repeated reads on the exact same stat log at DEBUG only
+            caplog.clear()
+            assert mgr.get_session(sid) is None
+            assert mgr.list_sessions() == []
+            assert len(read_error_records(logging.WARNING)) == 0
+            assert len(read_error_records(logging.DEBUG)) == 2
+
+            # 3. Changing file stat warns once again, then drops back to DEBUG
+            storage.write_text(initial_body + " ", encoding="utf-8")
+            caplog.clear()
+            assert mgr.get_session(sid) is None
+            assert len(read_error_records(logging.WARNING)) == 1
+            assert len(read_error_records(logging.DEBUG)) == 0
+
+            caplog.clear()
+            assert mgr.get_session(sid) is None
+            assert len(read_error_records(logging.WARNING)) == 0
+            assert len(read_error_records(logging.DEBUG)) == 1
+
+            # 4. Clean recovery clears _last_read_error_stat so a later OSError warns again
+            fail_read[0] = False
+            caplog.clear()
+            recovered = mgr.get_session(sid)
+            assert recovered is not None
+            assert recovered.session_id == sid
+            assert mgr._last_read_error_stat is None
+
+            storage.write_text(initial_body + "  ", encoding="utf-8")
+            fail_read[0] = True
+            caplog.clear()
+            mgr.get_session(sid)
+            assert len(read_error_records(logging.WARNING)) == 1
+            assert len(read_error_records(logging.DEBUG)) == 0
+
+    def test_mark_private_retries_persist_after_failed_save(self, tmp_path, monkeypatch):
+        """A repeat mark_private call retries persistence after a prior failed save without disk changes."""
+        storage = tmp_path / "sessions.json"
+        mgr = SessionManager(storage_path=storage)
+        sid = mgr.create_session(model="~openai/gpt-sol-latest", private_only=False)
+        stat_before = storage.stat()
+
+        def failing_replace(src, dst):
+            raise OSError("simulated replace failure")
+
+        monkeypatch.setattr("etzah.services.session_manager.os.replace", failing_replace)
+        mgr.mark_private(sid)
+        monkeypatch.undo()
+
+        assert mgr.sessions[sid].private_only is True
+        disk_before = json.loads(storage.read_text(encoding="utf-8"))
+        assert disk_before["sessions"][sid]["private_only"] is False
+        stat_mid = storage.stat()
+        assert (stat_mid.st_mtime_ns, stat_mid.st_size, stat_mid.st_ino) == (
+            stat_before.st_mtime_ns,
+            stat_before.st_size,
+            stat_before.st_ino,
+        )
+
+        # Retry mark_private with no intervening disk change
+        mgr.mark_private(sid)
+
+        reloaded = SessionManager(storage_path=storage).get_session(sid)
+        assert reloaded is not None
+        assert reloaded.private_only is True
+
+    def test_post_call_turn_limit_persists_pending_private_without_intervening_reload(
+        self, tmp_path, monkeypatch
+    ):
+        """Post-call turn limit persists pending private_only even when file stat never changed."""
+        storage = tmp_path / "sessions.json"
+        mgr = SessionManager(max_turns_per_session=2, storage_path=storage)
+        sid = mgr.create_session(model="~openai/gpt-sol-latest", private_only=False)
+        st_initial = storage.stat()
+        stat_before = (st_initial.st_mtime_ns, st_initial.st_size, st_initial.st_ino)
+
+        orig_replace = os.replace
+        allow_save = [False]
+
+        def gated_replace(src, dst):
+            if not allow_save[0]:
+                raise OSError("simulated replace failure")
+            return orig_replace(src, dst)
+
+        monkeypatch.setattr("etzah.services.session_manager.os.replace", gated_replace)
+        mgr.mark_private(sid)
+
+        assert mgr.sessions[sid].private_only is True
+        assert (
+            json.loads(storage.read_text(encoding="utf-8"))["sessions"][sid]["private_only"]
+            is False
+        )
+
+        mock_inner = Mock()
+        mock_inner.generate_content.return_value = ("Reply B", "openai/gpt-5")
+
+        def fake_generate(prompt, **kwargs):
+            # In-process concurrent send reaches max_turns while saves still fail, so file stat
+            # stays unchanged and the outer post-call path performs no disk reload.
+            mgr.send_message(sid, "Message B", mock_inner)
+            disk_mid = json.loads(storage.read_text(encoding="utf-8"))
+            assert disk_mid["sessions"][sid]["private_only"] is False
+            st_mid = storage.stat()
+            assert (st_mid.st_mtime_ns, st_mid.st_size, st_mid.st_ino) == stat_before
+            allow_save[0] = True
+            return ("Reply A", "openai/gpt-5")
+
+        mock_outer = Mock()
+        mock_outer.generate_content.side_effect = fake_generate
+
+        with pytest.raises(ValueError) as exc_info:
+            mgr.send_message(sid, "Message A", mock_outer)
+
+        assert str(exc_info.value) == (
+            f"Session {sid} reached the maximum of 2 turns while this request was in flight; "
+            "the model response was discarded"
+        )
+        reloaded = SessionManager(max_turns_per_session=2, storage_path=storage).get_session(sid)
+        assert reloaded is not None
+        assert reloaded.private_only is True
+        assert [(t.role, t.content) for t in reloaded.turns] == [
+            ("user", "Message B"),
+            ("assistant", "Reply B"),
+        ]

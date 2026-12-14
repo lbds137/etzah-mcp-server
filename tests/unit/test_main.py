@@ -466,9 +466,9 @@ SPACES_VALUE = value with spaces"""
 
     def test_credentials_beat_dotenv_key_on_first_tool_call(self, monkeypatch):
         """End to end: initialize defers, the first tool call decrypts, credential wins."""
+        monkeypatch.setattr(EtzahMCPServer, "_load_env_file", lambda _self: None)
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")
-        with patch.object(EtzahMCPServer, "_load_env_file"):
-            server = EtzahMCPServer()
+        server = EtzahMCPServer()
         server._env_file_vars = {"OPENROUTER_API_KEY"}
 
         def _decrypt_now():
@@ -483,7 +483,6 @@ SPACES_VALUE = value with spaces"""
 
         with (
             patch.object(EtzahMCPServer, "_load_credentials", side_effect=_decrypt_now),
-            patch.object(EtzahMCPServer, "_load_env_file"),
             patch("etzah.main.ModelManager") as mock_manager_cls,
             patch("etzah.main.ConversationOrchestrator") as mock_orch_cls,
             patch.object(server.tool_registry, "discover_tools"),
@@ -500,6 +499,7 @@ SPACES_VALUE = value with spaces"""
         self, monkeypatch, tmp_path
     ):
         """A .env key that a failed decrypt cannot replace still builds the manager."""
+        monkeypatch.setattr(EtzahMCPServer, "_load_env_file", lambda _self: None)
         monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
         (tmp_path / "run").mkdir()
         cred_dir = tmp_path / "creds"
@@ -510,8 +510,7 @@ SPACES_VALUE = value with spaces"""
         monkeypatch.delenv("ZAI_CODING_API_KEY", raising=False)
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")
 
-        with patch.object(EtzahMCPServer, "_load_env_file"):
-            server = EtzahMCPServer()
+        server = EtzahMCPServer()
         server._env_file_vars = {"OPENROUTER_API_KEY"}
 
         mock_output = MagicMock()
@@ -526,7 +525,6 @@ SPACES_VALUE = value with spaces"""
                 "etzah.credentials.subprocess.run",
                 return_value=decrypted(returncode=1, stderr=b"Failed to decrypt"),
             ) as mock_run,
-            patch.object(EtzahMCPServer, "_load_env_file"),
             patch("etzah.main.ModelManager") as mock_manager_cls,
             patch("etzah.main.ConversationOrchestrator") as mock_orch_cls,
             patch.object(server.tool_registry, "discover_tools"),
@@ -542,6 +540,7 @@ SPACES_VALUE = value with spaces"""
 
     def test_credentials_replace_dotenv_zai_key_at_initialize(self, monkeypatch, tmp_path):
         """The decrypt runs before the manager build, and the credential beats a .env ZAI key."""
+        monkeypatch.setattr(EtzahMCPServer, "_load_env_file", lambda _self: None)
         monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
         (tmp_path / "run").mkdir()
         cred_dir = tmp_path / "creds"
@@ -552,8 +551,7 @@ SPACES_VALUE = value with spaces"""
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")
         monkeypatch.setenv("ZAI_CODING_API_KEY", "dotenv-zai-value")
 
-        with patch.object(EtzahMCPServer, "_load_env_file"):
-            server = EtzahMCPServer()
+        server = EtzahMCPServer()
         server._env_file_vars = {"ZAI_CODING_API_KEY"}
 
         captured: dict[str, str | None] = {}
@@ -569,7 +567,6 @@ SPACES_VALUE = value with spaces"""
                     "OPENROUTER_API_KEY=cred-or-value\nZAI_CODING_API_KEY=cred-zai-value\n"
                 ),
             ),
-            patch.object(EtzahMCPServer, "_load_env_file"),
             patch("etzah.main.ModelManager", side_effect=_fake_manager) as mock_manager_cls,
             patch("etzah.main.ConversationOrchestrator"),
             patch.object(server.tool_registry, "discover_tools"),
@@ -643,7 +640,7 @@ SPACES_VALUE = value with spaces"""
         server.orchestrator = None
 
         def _decrypt_now_works():
-            monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+            monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")
 
         mock_output = MagicMock()
         mock_output.success = True
@@ -688,7 +685,7 @@ SPACES_VALUE = value with spaces"""
 
     def test_keyless_error_when_key_present_but_init_failed(self, monkeypatch):
         """A key that exists but whose ModelManager fails must not blame a missing key."""
-        monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")
         server = EtzahMCPServer()
         server.orchestrator = None
 

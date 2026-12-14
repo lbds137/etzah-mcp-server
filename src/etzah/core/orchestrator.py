@@ -38,28 +38,14 @@ class ConversationOrchestrator:
         tool = self.tool_registry.get_tool(tool_name)
         if not tool:
             output = ToolOutput(success=False, error=f"Unknown tool: {tool_name}")
-            output.tool_name = tool_name
-            log_tool_call(
-                tool=tool_name,
-                model=None,
-                route="none",
-                duration_ms=(time.monotonic() - call_started) * 1000,
-                result="error",
-                error_type="UnknownTool",
-            )
+            output.tool_name = tool_name if isinstance(tool_name, str) else str(tool_name)
+            self._log_early_error(tool_name, call_started, "UnknownTool")
             return output
 
         if not isinstance(parameters, dict):
             output = ToolOutput(success=False, error="Tool parameters must be an object")
             output.tool_name = tool_name
-            log_tool_call(
-                tool=tool_name,
-                model=None,
-                route="none",
-                duration_ms=(time.monotonic() - call_started) * 1000,
-                result="error",
-                error_type="InvalidParameter",
-            )
+            self._log_early_error(tool_name, call_started, "InvalidParameter")
             return output
 
         if "private_only" in parameters:
@@ -70,26 +56,12 @@ class ConversationOrchestrator:
                     error=f"Tool '{tool_name}' does not accept 'private_only'",
                 )
                 output.tool_name = tool_name
-                log_tool_call(
-                    tool=tool_name,
-                    model=None,
-                    route="none",
-                    duration_ms=(time.monotonic() - call_started) * 1000,
-                    result="error",
-                    error_type="InvalidParameter",
-                )
+                self._log_early_error(tool_name, call_started, "InvalidParameter")
                 return output
             if not isinstance(parameters["private_only"], bool):
                 output = ToolOutput(success=False, error="private_only must be a boolean")
                 output.tool_name = tool_name
-                log_tool_call(
-                    tool=tool_name,
-                    model=None,
-                    route="none",
-                    duration_ms=(time.monotonic() - call_started) * 1000,
-                    result="error",
-                    error_type="InvalidParameter",
-                )
+                self._log_early_error(tool_name, call_started, "InvalidParameter")
                 return output
 
         cached_result: ToolOutput | None = None
@@ -171,6 +143,17 @@ class ConversationOrchestrator:
         )
 
         return output
+
+    def _log_early_error(self, tool_name: object, call_started: float, error_type: str) -> None:
+        """Emit a single structured error log for an early-exit validation failure."""
+        log_tool_call(
+            tool=tool_name,
+            model=None,
+            route="none",
+            duration_ms=(time.monotonic() - call_started) * 1000,
+            result="error",
+            error_type=error_type,
+        )
 
     def _cache_key(self, tool: Any, tool_name: str, parameters: dict[str, Any]) -> str | None:
         """The cache key for this call, or None when the result must not be cached.

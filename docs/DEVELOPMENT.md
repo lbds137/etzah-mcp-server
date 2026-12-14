@@ -91,7 +91,8 @@ The machine-installed push-gate hook owns the push: it checks the cloud-suite
 green stamp for the exact pushed tree; ruff, mypy and pytest run in the cloud
 suite and CI. That gate is machine-local to this repo's maintainers — a fresh
 clone has neither the hook nor the cloud suite, so public contributors are
-gated by CI on their pull requests (plus pre-commit's checks at commit time).
+gated by CI on their pull requests (plus pre-commit's checks at commit time
+once installed by `make install-dev`).
 
 ### Testing
 

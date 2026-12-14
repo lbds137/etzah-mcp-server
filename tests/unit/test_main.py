@@ -804,6 +804,34 @@ SPACES_VALUE = value with spaces"""
         assert payload["result"] == "error"
         assert payload["error_type"] == "MissingToolName"
 
+    @pytest.mark.parametrize("bad_name", [["ask"], {"k": "v"}, 123, []])
+    def test_early_exit_non_string_tool_name_emits_one_tool_call_log(self, bad_name, caplog):
+        """Non-string / unhashable tool_name returns isError and logs InvalidParameter."""
+        caplog.set_level(logging.INFO, logger="etzah.core.observability")
+        server = EtzahMCPServer()
+        server.orchestrator = MagicMock()
+
+        response = server.handle_tool_call(23, {"name": bad_name})
+
+        assert response["jsonrpc"] == "2.0"
+        assert response["id"] == 23
+        assert response["result"]["isError"] is True
+        assert "Tool name must be a string" in response["result"]["content"][0]["text"]
+        server.orchestrator.execute_tool.assert_not_called()
+
+        records = [
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.name == "etzah.core.observability" and rec.getMessage().startswith("tool_call ")
+        ]
+        assert len(records) == 1
+        payload = json.loads(records[0][len("tool_call ") :])
+        assert payload["tool"] == str(bad_name)
+        assert payload["model"] is None
+        assert payload["route"] == "none"
+        assert payload["result"] == "error"
+        assert payload["error_type"] == "InvalidParameter"
+
     def test_early_exit_missing_orchestrator_emits_one_tool_call_log(self, monkeypatch, caplog):
         """Missing orchestrator early exit emits exactly one structured tool_call line."""
         caplog.set_level(logging.INFO, logger="etzah.core.observability")

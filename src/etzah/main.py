@@ -313,9 +313,9 @@ class EtzahMCPServer:
 
         logger.info(f"Executing tool: {tool_name}")
 
-        if not tool_name:
+        if tool_name is None or tool_name == "":
             log_tool_call(
-                tool=str(tool_name) if tool_name is not None else "",
+                tool="",
                 model=None,
                 route="none",
                 duration_ms=(time.monotonic() - started) * 1000,
@@ -323,6 +323,17 @@ class EtzahMCPServer:
                 error_type="MissingToolName",
             )
             return _tool_error(request_id, "Tool name is required")
+
+        if not isinstance(tool_name, str):
+            log_tool_call(
+                tool=tool_name,
+                model=None,
+                route="none",
+                duration_ms=(time.monotonic() - started) * 1000,
+                result="error",
+                error_type="InvalidParameter",
+            )
+            return _tool_error(request_id, "Tool name must be a string")
 
         if not self.orchestrator and (
             self._last_key_retry is None

@@ -25,12 +25,12 @@ DEFAULT_PANEL = ["~openai/gpt-sol-latest", "~z-ai/glm-latest", "~moonshotai/kimi
 PRIVATE_DEFAULT_PANEL = [
     "~openai/gpt-sol-latest",
     "google/gemini-4-carbon",
-    "mistralai/mistral-medium-3-5",
+    "mistralai/mistral-large-4-0",
 ]
 PRIVATE_SYNTHESIS_FALLBACKS = (
     "~openai/gpt-sol-latest",
     "google/gemini-4-carbon",
-    "mistralai/mistral-medium-3-5",
+    "mistralai/mistral-large-4-0",
 )
 MIN_DEBATERS = 2
 MAX_DEBATERS = 4

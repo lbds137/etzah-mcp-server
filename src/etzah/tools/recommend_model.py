@@ -194,7 +194,7 @@ class RecommendModelTool(MCPTool):
                     "the highest of any non-Anthropic model (Sept 2026)."
                 ),
                 TaskType.VISION: (
-                    "\n💡 **Tip**: Gemini also takes audio and video; Qwen3.8 Max and "
+                    "\n💡 **Tip**: Gemini also takes audio and video; Qwen4 Max and "
                     "Kimi K3 take video. No vision leaderboard covers these models yet."
                 ),
                 TaskType.LONG_CONTEXT: (

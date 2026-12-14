@@ -331,11 +331,19 @@ class TestPreferFastAndMinContext:
         """A small-window model below the top five isn't reported as left out."""
         from etzah.discovery import model_registry
 
+        monkeypatch.setitem(
+            model_registry.MODEL_REGISTRY,
+            "test/small-window-model",
+            model_registry.ModelMetadata(
+                model_class=model_registry.ModelClass.PRO,
+                context_window=262_144,
+            ),
+        )
         coding = list(model_registry.TASK_RECOMMENDATIONS[TaskType.CODING])
         monkeypatch.setitem(
             model_registry.TASK_RECOMMENDATIONS,
             TaskType.CODING,
-            [*coding, "mistralai/mistral-medium-3-5"],  # 262K, sixth in line
+            [*coding, "test/small-window-model"],  # 262K, sixth in line
         )
 
         result = await RecommendModelTool().execute({"task": "coding", "min_context": 500_000})

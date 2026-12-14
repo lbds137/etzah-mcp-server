@@ -181,15 +181,15 @@ def _normalize_openrouter_candidate(model_id: str) -> str:
     return lowered
 
 
-# Z.ai GLM slugs verified via OpenRouter `/api/v1/models/z-ai/<slug>/endpoints` (2026-11-15)
-# to have active Mistral-hosted endpoints (`mistral/zdr`, `mistral/nvfp4/eu`, `mistral/eu`,
-# `mistral`), plus their OpenRouter `-latest` aliases. Unhosted Z.ai slugs (`glm-5`, `glm-5.1`,
+# Z.ai GLM slugs verified via OpenRouter `/api/v1/models/z-ai/<slug>/endpoints` (2026-12-13)
+# to have active Mistral-hosted endpoints (`mistral/nvfp4`, `mistral/zdr`, `mistral/fp8`),
+# plus their OpenRouter `-latest` aliases. Unhosted Z.ai slugs (`glm-5`, `glm-5.1`, `glm-5.2`,
 # `glm-5.3-prime`, `glm-5.3-flashx`, `glm-4.*`) are rejected up front rather than 404ing.
 _PRIVATE_MISTRAL_GLM_SLUGS = frozenset(
     {
+        "glm-5.4",
         "glm-5.3",
         "glm-5.3-flash",
-        "glm-5.2",
         "glm-latest",
         "glm-flash-latest",
     }
@@ -206,7 +206,7 @@ def private_openrouter_providers(openrouter_model_id: str) -> list[str] | None:
     - google/gemini-*    -> ["google-vertex"] (excludes google/gemma* and AI Studio)
     - mistralai/*        -> ["mistral"]
     - z-ai/<mistral-glm> -> ["mistral"] (only GLM slugs with verified Mistral endpoints:
-                            glm-5.3, glm-5.3-flash, glm-5.2, glm-latest, glm-flash-latest)
+                            glm-5.4, glm-5.3, glm-5.3-flash, glm-latest, glm-flash-latest)
     All other vendors, `:free` / `:variant` suffixes, and `@preset/...` IDs are rejected.
     """
     raw = openrouter_model_id.strip()

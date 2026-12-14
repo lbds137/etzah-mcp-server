@@ -402,7 +402,7 @@ class TestDebateCriteriaAndPrivacy:
         called_models = [m for m, _ in manager.prompts]
         assert set(called_models[:3]) == set(PRIVATE_DEFAULT_PANEL)
         # Non-private active_model is replaced by the non-speaking non-Claude fallback
-        assert called_models[3] == "mistralai/mistral-medium-3-5"
+        assert called_models[3] == "mistralai/mistral-large-4-0"
         assert all(not (m or "").startswith("~anthropic/") for m in called_models)
         assert all(kw == {"private_only": True} for _, kw in manager.extra_kwargs)
 
@@ -423,7 +423,7 @@ class TestDebateCriteriaAndPrivacy:
 
         assert result.success is True
         # Two debaters, then the synthesis call: the synth is the independent fallback
-        assert [m for m, _ in manager.prompts][2] == "mistralai/mistral-medium-3-5"
+        assert [m for m, _ in manager.prompts][2] == "mistralai/mistral-large-4-0"
 
     @pytest.mark.asyncio
     async def test_missing_criteria_table_warns_and_vetoes_caching(self):
@@ -481,7 +481,7 @@ class TestDebateCriteriaAndPrivacy:
                 }
             )
         assert two_res.success is True
-        assert [m for m, _ in two_mgr.prompts][2] == "mistralai/mistral-medium-3-5"
+        assert [m for m, _ in two_mgr.prompts][2] == "mistralai/mistral-large-4-0"
         assert "*(participating model)*" not in two_res.result
 
         # Case 2: All 3 PRIVATE_DEFAULT_PANEL models spoke and active_model also spoke ->

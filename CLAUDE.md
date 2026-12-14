@@ -30,7 +30,7 @@ Since this MCP server is already running, you can use these tools directly:
 - `mcp__etzah__debug` - Diagnose an error (with `session_id`, inherits the session's model and `private_only` state unless `model` overrides it)
 - `mcp__etzah__refactor` - Suggest refactorings
 
-All 11 LLM-calling tools (`ask`, `code_review`, `debug`, `refactor`, `explain`, `brainstorm`, `test_cases`, `synthesize_perspectives`, `debate`, `start_conversation`, `continue_conversation`) accept `private_only: true` to restrict execution to local subscription CLIs (`claude`, `agy`) and the 5-vendor OpenRouter allowlist (`anthropic`, `openai` non-oss, `google` Gemini on Vertex, `mistralai`, and Mistral-hosted `z-ai/glm-5.3`, `glm-5.3-flash`, `glm-5.2`, `glm-latest`, `glm-flash-latest`) with `allow_fallbacks=false` and `data_collection=deny`.
+All 11 LLM-calling tools (`ask`, `code_review`, `debug`, `refactor`, `explain`, `brainstorm`, `test_cases`, `synthesize_perspectives`, `debate`, `start_conversation`, `continue_conversation`) accept `private_only: true` to restrict execution to local subscription CLIs (`claude`, `agy`) and the 5-vendor OpenRouter allowlist (`anthropic`, `openai` non-oss, `google` Gemini on Vertex, `mistralai`, and Mistral-hosted `z-ai/glm-5.4`, `glm-5.3`, `glm-5.3-flash`, `glm-latest`, `glm-flash-latest`) with `allow_fallbacks=false` and `data_collection=deny`.
 
 ### Conversations
 - `mcp__etzah__start_conversation` / `continue_conversation` - Multi-turn conversation with a model (sessions persist across reconnects in `~/.claude-mcp-servers/etzah/sessions.json`, mode `0o600` plaintext; set `ETZAH_SESSIONS_FILE=""` to disable)

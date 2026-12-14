@@ -163,9 +163,9 @@ ETZAH_DEFAULT_MODEL=~deepseek/deepseek-pro-latest
 ETZAH_DEFAULT_MODEL=google/gemini-4-carbon
 ```
 
-### Qwen (Free)
+### Google Gemma (Free)
 ```bash
-ETZAH_DEFAULT_MODEL=qwen/qwen3.8-27b:free
+ETZAH_DEFAULT_MODEL=google/gemma-4-31b-it:free
 ```
 
 ## Development

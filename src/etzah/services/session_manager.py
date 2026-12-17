@@ -301,8 +301,8 @@ class SessionManager:
         # A lasting OSError is not fatal: reads keep retrying and warn once per
         # distinct stat (DEBUG on repeats). Sessions whose private_only upgrade
         # failed to save sit in _pending_private_persist and retry the save on
-        # each send_message/mark_private, so nothing is lost while the store is
-        # unreadable.
+        # each send_message/mark_private, so a failed private_only upgrade is
+        # not lost while the store is unreadable.
         except OSError as e:
             if current_stat != self._last_read_error_stat:
                 logger.warning(f"Could not read session store {self.storage_path}: {e}")

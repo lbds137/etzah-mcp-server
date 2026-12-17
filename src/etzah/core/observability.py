@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 MAX_LOGGED_MODEL_LEN = 256
 MAX_LOGGED_TOOL_LEN = 256
+MAX_LOGGED_REPR_LEN = 256
 
 
 def _sanitize_model(model: str | None) -> str | None:
@@ -173,8 +174,13 @@ def log_tool_call(
             )
         except Exception:
             pass
+        payload["serialization"] = "repr"
         try:
-            serialized = json.dumps(payload, separators=(",", ":"), default=repr)
+            serialized = json.dumps(
+                payload,
+                separators=(",", ":"),
+                default=lambda o: repr(o)[:MAX_LOGGED_REPR_LEN],
+            )
         except Exception:
             return payload
 

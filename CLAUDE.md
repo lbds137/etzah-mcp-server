@@ -314,6 +314,7 @@ mcp__etzah__server_info
 
 # Check logs (each tool call emits one `tool_call {...}` JSON line on `etzah.core.observability`
 # with `tool`, `model`, `route`, `duration_ms`, `result`, plus optional `fallback`/`private_only`/`error_type`/`calls`;
+# degraded lines (fields coerced via the repr fallback) add `"serialization": "repr"`,
 # failed multi-call tools log `"multiple"` for `error_type` when distinct error types occurred,
 # while successful calls omit top-level `error_type` — inspect `calls[]` for per-call errors)
 tail -f ~/.claude-mcp-servers/etzah/logs/etzah-mcp-server.log

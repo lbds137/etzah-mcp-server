@@ -196,7 +196,10 @@ class TestModelRegistry:
                 assert model_id in MODEL_REGISTRY, f"{model_id} missing from MODEL_REGISTRY"
 
     def test_pinned_models_record_notes(self):
-        """Every pinned (non-alias) registry entry records pricing or rating context in notes."""
+        """Every pinned (non-alias) registry entry records pricing or rating context in notes.
+
+        Presence only: the notes' content is not validated.
+        """
         missing = [
             model_id
             for model_id, meta in MODEL_REGISTRY.items()

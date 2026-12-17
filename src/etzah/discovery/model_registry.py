@@ -2,8 +2,8 @@
 
 This module provides curated metadata about models to help users choose
 the right model for their task. OpenRouter listings were refreshed in
-December 2026; benchmark rankings reflect mid-to-late 2026 (see the
-comment on each list).
+December 2026; rating provenance is described in the comment above the
+registry and in the comments on the ranked lists.
 
 Anthropic models are deliberately absent: the caller is Claude Code, which
 can spawn its own Claude review agents, so etzah is for perspectives from
@@ -271,7 +271,10 @@ MODEL_REGISTRY: dict[str, ModelMetadata] = {
             TaskType.GENERAL: "A",
         },
         description="Open-weight multimodal model for long agentic work; 1M context at $0.80/$3.10",
-        notes="Rated from MiniMax's flagship tiering and published multimodal specs",
+        notes=(
+            "Rated from MiniMax's own M4-tier positioning "
+            "and OpenRouter's listed modalities and context"
+        ),
         recommended_for=["coding", "cost_effective"],
     ),
     # === Mistral (no alias on OpenRouter, pinned) ===

@@ -1087,7 +1087,7 @@ class TestSessionManagerPersistence:
         ]
 
     def test_persistent_oserror_on_read_warns_once_per_stat(self, tmp_path, monkeypatch, caplog):
-        """Persistent OSError warns once per stat, logs DEBUG on repeats, and warns after change or recovery."""
+        """Persistent OSError warns once per stat and logs DEBUG on repeats; a successful read restores reads, and a later stat change warns again."""
         storage = tmp_path / "sessions.json"
         writer = SessionManager(storage_path=storage)
         sid = writer.create_session(model="~openai/gpt-sol-latest", system_prompt="Persisted")
@@ -1135,13 +1135,19 @@ class TestSessionManagerPersistence:
             assert len(read_error_records(logging.WARNING)) == 0
             assert len(read_error_records(logging.DEBUG)) == 1
 
-            # 4. Clean recovery clears _last_read_error_stat so a later OSError warns again
+            # 4. A successful read restores reads
             fail_read[0] = False
             caplog.clear()
             recovered = mgr.get_session(sid)
             assert recovered is not None
             assert recovered.session_id == sid
-            assert mgr._last_read_error_stat is None
+
+            # No further assertion here: after a successful read the store is
+            # re-read only when the stat changes again (_sync_from_disk
+            # short-circuits on _last_stat), so the reset of
+            # _last_read_error_stat has no behavioral witness through the public
+            # API — asserting it directly would be the white-box check this test
+            # removes.
 
             storage.write_text(initial_body + "  ", encoding="utf-8")
             fail_read[0] = True
@@ -1180,6 +1186,94 @@ class TestSessionManagerPersistence:
         reloaded = SessionManager(storage_path=storage).get_session(sid)
         assert reloaded is not None
         assert reloaded.private_only is True
+
+    def test_create_private_failed_save_sets_pending_flag(self, tmp_path, monkeypatch):
+        """A private session whose create-time save failed sits in the pending-persist set."""
+        storage = tmp_path / "sessions.json"
+        mgr = SessionManager(storage_path=storage)
+
+        def failing_replace(src, dst):
+            raise OSError("simulated replace failure")
+
+        monkeypatch.setattr("etzah.services.session_manager.os.replace", failing_replace)
+        sid = mgr.create_session(model="~openai/gpt-sol-latest", private_only=True)
+        assert mgr._pending_private_persist == {sid}
+        assert mgr.sessions[sid].private_only is True
+        assert not storage.exists()
+
+        monkeypatch.undo()
+        assert mgr._save_to_disk_locked() is True
+        reloaded = SessionManager(storage_path=storage).get_session(sid)
+        assert reloaded is not None
+        assert reloaded.private_only is True
+
+    def test_send_message_retries_pending_save_before_llm_call(self, tmp_path, monkeypatch):
+        """send_message persists a pending private session before the LLM call, even when it raises."""
+        storage = tmp_path / "sessions.json"
+        mgr = SessionManager(storage_path=storage)
+
+        def failing_replace(src, dst):
+            raise OSError("simulated replace failure")
+
+        monkeypatch.setattr("etzah.services.session_manager.os.replace", failing_replace)
+        sid = mgr.create_session(model="~openai/gpt-sol-latest", private_only=True)
+        assert mgr._pending_private_persist == {sid}
+        monkeypatch.undo()
+
+        mock_model = Mock()
+        mock_model.generate_content.side_effect = RuntimeError("upstream failure")
+        with pytest.raises(RuntimeError):
+            mgr.send_message(sid, "msg", mock_model, private_only=True)
+
+        assert storage.exists()
+        reloaded = SessionManager(storage_path=storage).get_session(sid)
+        assert reloaded is not None
+        assert reloaded.private_only is True
+        assert reloaded.turns == []
+
+    def test_end_session_and_cleanup_discard_pending_flag(self, tmp_path, monkeypatch, caplog):
+        """end_session and oldest-session cleanup both drop the pending-persist flag."""
+        storage = tmp_path / "sessions.json"
+
+        def failing_replace(src, dst):
+            raise OSError("simulated replace failure")
+
+        monkeypatch.setattr("etzah.services.session_manager.os.replace", failing_replace)
+
+        # Part 1: end_session discards the pending flag (its save fails, so the
+        # clear-on-success in _save_to_disk_locked never masks the discard)
+        mgr = SessionManager(storage_path=storage)
+        sid = mgr.create_session(model="~openai/gpt-sol-latest", private_only=True)
+        assert mgr._pending_private_persist == {sid}
+        mgr.end_session(sid)
+        assert mgr._pending_private_persist == set()
+        assert sid not in mgr.sessions
+        assert mgr.get_session(sid) is None
+
+        # Part 2: oldest-session cleanup discards the pending flag for the evicted
+        # session (the failing save keeps the set from being cleared)
+        mgr2 = SessionManager(max_sessions=2, storage_path=storage)
+        s1 = mgr2.create_session(model="~openai/gpt-sol-latest", private_only=True)
+        s2 = mgr2.create_session(model="~openai/gpt-sol-latest", private_only=True)
+        assert mgr2._pending_private_persist == {s1, s2}
+        mgr2.sessions[s1].last_activity = datetime.now() - timedelta(minutes=10)
+        caplog.set_level(logging.WARNING, logger="etzah.services.session_manager")
+        caplog.clear()
+        s3 = mgr2.create_session(model="~openai/gpt-sol-latest", private_only=True)
+        assert mgr2._pending_private_persist == {s2, s3}
+        assert s1 not in mgr2.sessions
+        assert any(
+            "Cleaning up oldest session" in rec.message and str(s1) in rec.message
+            for rec in caplog.records
+        )
+
+        # Capstone: the pending retries ultimately landed on disk
+        monkeypatch.undo()
+        assert mgr2._save_to_disk_locked() is True
+        fresh = SessionManager(storage_path=storage)
+        assert fresh.get_session(s1) is None
+        assert fresh.get_session(s2).private_only is True
+        assert fresh.get_session(s3).private_only is True
 
     def test_post_call_turn_limit_persists_pending_private_without_intervening_reload(
         self, tmp_path, monkeypatch

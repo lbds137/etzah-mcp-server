@@ -1,11 +1,1 @@
 # Carried lows (ride the next PR in the same area)
-
-- `model_registry.py`: tighten module docstring benchmark date to `"July–September 2026; see the comments on the ranked lists"` (CODE_REVIEW and long-context carry no benchmark date) (PR #97 claude-review Low 1; src/etzah/discovery/model_registry.py).
-- `model_registry.py`: optionally make `minimax/minimax-m4` `notes=` more specific about its rating/tier source rather than mirroring Mistral's wording (PR #97 claude-review Low 2, cosmetic; src/etzah/discovery/model_registry.py).
-- `test_model_registry.py`: optionally clarify in `test_pinned_models_record_notes` docstring that only non-empty presence is enforced (PR #97 claude-review Low 3, optional; tests/unit/test_etzah/test_model_registry.py).
-- `test_session_manager.py`: optionally drop or justify the white-box `assert mgr._last_read_error_stat is None` check in `test_persistent_oserror_on_read_warns_once_per_stat` (PR #102 claude-review Low 1; tests/unit/test_etzah/test_session_manager.py).
-- `test_session_manager.py`: add direct tests for `create_session(..., private_only=True)` failed-save pending flag, `send_message` pre-call pending retry, and `discard()` in `end_session`/`_cleanup_oldest_session` (PR #102 claude-review Low 2; tests/unit/test_etzah/test_session_manager.py).
-- `session_manager.py`: add a brief comment next to the `OSError` read branch noting that reads repeat during a lasting `OSError` and pending-private sessions retry save on each message (PR #102 claude-review Low 3; src/etzah/services/session_manager.py).
-- `observability.py` (`log_tool_call`): optionally add a `degraded: True` (or `"serialization": "repr"`) marker before the `default=repr` retry so log consumers can distinguish coerced fields from clean records (PR #103 claude-review Low 1; src/etzah/core/observability.py).
-- `observability.py` (`log_tool_call`): cap `repr(o)` length in the `default=repr` fallback (e.g. `default=lambda o: repr(o)[:256]`) in line with `MAX_LOGGED_*` caps (PR #103 claude-review Low 2; src/etzah/core/observability.py).
-- `test_observability.py`: tighten the degraded-path assertion in `test_log_tool_call_warns_on_serialization_failure` from `isinstance(..., str)` to `.startswith("<object object at")` to pin `repr` behavior (PR #103 claude-review Low 3; tests/unit/test_etzah/test_observability.py).

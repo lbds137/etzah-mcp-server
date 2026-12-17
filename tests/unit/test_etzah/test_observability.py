@@ -407,7 +407,8 @@ class TestObservabilityHelpers:
         assert len(entries) == 1
         assert entries[0]["tool"] == "ask"
         assert entries[0]["result"] == "ok"
-        assert isinstance(entries[0]["calls"][0]["unserializable"], str)
+        assert entries[0]["serialization"] == "repr"
+        assert entries[0]["calls"][0]["unserializable"].startswith("<object object at")
 
         class _BrokenRepr:
             def __repr__(self) -> str:
@@ -424,12 +425,34 @@ class TestObservabilityHelpers:
         )
         assert payload_broken["tool"] == "ask"
         assert payload_broken["result"] == "ok"
+        assert payload_broken.get("serialization") == "repr"
         assert any(
             rec.levelno == logging.WARNING
             and "tool_call serialization failed for ask: TypeError" in rec.getMessage()
             for rec in caplog.records
         )
         assert extract_tool_calls(caplog) == []
+
+    def test_log_tool_call_caps_repr_fallback_length(self, caplog):
+        """The repr fallback truncates each unserializable value to MAX_LOGGED_REPR_LEN."""
+        caplog.set_level(logging.INFO, logger=OBS_LOGGER)
+
+        class _LongRepr:
+            def __repr__(self) -> str:
+                return "x" * 400
+
+        log_tool_call(
+            tool="ask",
+            model="openai/gpt-5",
+            route="openrouter",
+            duration_ms=1.0,
+            result="ok",
+            calls=[{"big": _LongRepr()}],
+        )
+        entries = extract_tool_calls(caplog)
+        assert len(entries) == 1
+        assert len(entries[0]["calls"][0]["big"]) == 256
+        assert entries[0]["serialization"] == "repr"
 
 
 class TestRouteObservability:

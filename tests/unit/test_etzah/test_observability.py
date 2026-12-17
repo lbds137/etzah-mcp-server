@@ -11,6 +11,7 @@ import pytest
 
 from etzah.core.observability import (
     MAX_LOGGED_MODEL_LEN,
+    MAX_LOGGED_REPR_LEN,
     MAX_LOGGED_TOOL_LEN,
     LLMCallRecord,
     log_tool_call,
@@ -451,7 +452,7 @@ class TestObservabilityHelpers:
         )
         entries = extract_tool_calls(caplog)
         assert len(entries) == 1
-        assert len(entries[0]["calls"][0]["big"]) == 256
+        assert len(entries[0]["calls"][0]["big"]) == MAX_LOGGED_REPR_LEN
         assert entries[0]["serialization"] == "repr"
 
 

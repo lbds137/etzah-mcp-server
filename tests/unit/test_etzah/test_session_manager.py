@@ -1202,7 +1202,8 @@ class TestSessionManagerPersistence:
         assert not storage.exists()
 
         monkeypatch.undo()
-        assert mgr._save_to_disk_locked() is True
+        mgr.mark_private(sid)
+        assert mgr._pending_private_persist == set()
         reloaded = SessionManager(storage_path=storage).get_session(sid)
         assert reloaded is not None
         assert reloaded.private_only is True
@@ -1269,7 +1270,8 @@ class TestSessionManagerPersistence:
 
         # Capstone: the pending retries ultimately landed on disk
         monkeypatch.undo()
-        assert mgr2._save_to_disk_locked() is True
+        mgr2.mark_private(s2)
+        assert mgr2._pending_private_persist == set()
         fresh = SessionManager(storage_path=storage)
         assert fresh.get_session(s1) is None
         assert fresh.get_session(s2).private_only is True

@@ -256,6 +256,52 @@ def test_invalid_utf8_line_is_a_parse_error_not_eof(spawn):
     assert server.request("ping", 5, _meta(MODERN_VERSION))["result"] == {}
 
 
+def test_invalid_utf8_inside_a_string_value_parses_and_is_served(spawn):
+    """Bad bytes inside a string value don't break the request: the line still
+    parses and the corrupted (U+FFFD-bearing) name is answered, not a -32700.
+    Counterpart of test_invalid_utf8_line_is_a_parse_error_not_eof: there the
+    bad bytes break the JSON structure, here they only spoil a value."""
+    server = spawn()
+    server.send_raw(
+        b'{"jsonrpc":"2.0","id":6,"method":"tools/call","params":'
+        b'{"name":"t\xe9st","arguments":{},'
+        b'"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}\n'
+    )
+    response = server.response()
+
+    assert response["id"] == 6
+    assert response["error"]["code"] == INVALID_PARAMS
+    assert "t\ufffdst" in response["error"]["message"]
+
+    # The server stayed alive and keeps serving.
+    assert server.request("ping", 7, _meta(MODERN_VERSION))["result"] == {}
+
+
+def test_ping_with_explicit_null_params_is_invalid_params(spawn):
+    """Explicit ``params: null`` over the wire is -32602, not an internal error."""
+    server = spawn()
+    server.send_raw(
+        json.dumps({"jsonrpc": "2.0", "id": 6, "method": "ping", "params": None}).encode("utf-8")
+        + b"\n"
+    )
+    response = server.response()
+
+    assert response["id"] == 6
+    assert response["error"]["code"] == INVALID_PARAMS
+
+
+def test_ping_without_a_params_key_is_served(spawn):
+    """A request with no params key at all stays served: omitted params means {}."""
+    server = spawn()
+    server.send_raw(
+        json.dumps({"jsonrpc": "2.0", "id": 7, "method": "ping"}).encode("utf-8") + b"\n"
+    )
+    response = server.response()
+
+    assert response["id"] == 7
+    assert response["result"] == {}
+
+
 def test_eof_on_stdin_exits_within_the_deadline(spawn):
     server = spawn()
     server.close_stdin()

@@ -1,11 +1,11 @@
 ---
 id: TASK-14
 title: Conform to the shared MCP server standard (Seyag mcp-server skill)
-status: In Progress
+status: Done
 assignee:
   - etzah
 created_date: '2026-12-17T23:13:00Z'
-updated_date: '2026-12-18T00:46:00Z'
+updated_date: '2026-12-18T02:57:00Z'
 labels:
   - mcp
   - standards
@@ -20,7 +20,7 @@ ordinal: 14000
 Lila 12-17 18:12: one standard for all MCP development, and the MCPs we build brought in line with it. Seyag is writing an mcp-server skill (tool naming and descriptions, schemas, error results vs exceptions, transport, logging to stderr only, timeouts, tests). Once it merges: audit Etzah against it, file each gap as a checklist item here, fix them in PRs. Blocked until the skill lands; Deck tells this repo when it does.
 <!-- SECTION:DESCRIPTION:END -->
 
-## Audit vs the standard (2026-12-17, skill @ a7b05fcf, etzah @ f27bdd8)
+## Audit vs the standard (2026-12-17 EST, skill @ a7b05fcf, etzah @ f27bdd8)
 
 Method: full reads of `json_rpc.py`, `main.py`, `core/orchestrator.py`, `tools/base.py`;
 runtime dump of all 18 registered tool definitions; greps for stdout hazards, logging
@@ -38,12 +38,12 @@ handlers, timeout wiring, test coverage. Spec grounding for §10: MCP spec
 - [x] §9 pagination: `tools/list` returns all 18 tools, no cursor; missing `nextCursor` = end (client-visible). Ruled out with count: 18 static tools — pagination is a knob with no value here; invalid-cursor −32602 is N/A (no cursors accepted).
 
 ### Gaps → fixed in PRs
-- [ ] §3 unknown tool / non-string tool name → today an execution error (`isError`); the standard puts them in the protocol channel (−32602). Fix: registry lookup in `handle_tool_call` before orchestrator dispatch.
-- [ ] §3 unhandled handler exceptions → today an execution error; standard: server failures are protocol errors (−32603). Controlled `ToolOutput(success=False)` (provider/model failures with actionable text) stay execution errors.
-- [ ] §2 no-param schemas: `server_info` + `list_conversations` lack the SHOULD `"additionalProperties": false`.
-- [ ] §4 / python.md: `run()` re-fds stdout/stderr line-buffered but without explicit `encoding="utf-8"`.
-- [ ] §10 versioning (headline gap): legacy-only (`SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05",)`), no `server/discover` (MUST in the modern revision), no per-request `_meta` protocolVersion handling, no −32022 with `data.supported`. Fix = dual-era: implement `server/discover` (DiscoverResult per spec 2026-07-28), per-request `_meta` version check with −32022, lazy tool discovery (modern clients never send `initialize` — today `tools/list` is empty for them), legacy `initialize` path untouched.
-- [ ] §11 testing: no real-subprocess transport test (`test_main.py`'s `subprocess` usage is systemd-creds mocking only), no era-probe test; protocol-error channel tests ride the §3 fix.
+- [x] §3 unknown tool / non-string tool name → today an execution error (`isError`); the standard puts them in the protocol channel (−32602). Fix: registry lookup in `handle_tool_call` before orchestrator dispatch. (fixed: PR #114)
+- [x] §3 unhandled handler exceptions → today an execution error; standard: server failures are protocol errors (−32603). Controlled `ToolOutput(success=False)` (provider/model failures with actionable text) stay execution errors. (fixed: PR #114)
+- [x] §2 no-param schemas: `server_info` + `list_conversations` lack the SHOULD `"additionalProperties": false`. (fixed: PR #114)
+- [x] §4 / python.md: `run()` re-fds stdout/stderr line-buffered but without explicit `encoding="utf-8"`. (fixed: PR #114)
+- [x] §10 versioning (headline gap): legacy-only (`SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05",)`), no `server/discover` (MUST in the modern revision), no per-request `_meta` protocolVersion handling, no −32022 with `data.supported`. Fix = dual-era: implement `server/discover` (DiscoverResult per spec 2026-07-28), per-request `_meta` version check with −32022, lazy tool discovery (modern clients never send `initialize` — today `tools/list` is empty for them), legacy `initialize` path untouched. (fixed: PR #115)
+- [x] §11 testing: no real-subprocess transport test (`test_main.py`'s `subprocess` usage is systemd-creds mocking only), no era-probe test; protocol-error channel tests ride the §3 fix. (fixed: PR #115 — transport + era-probe tests; channel tests: PR #114)
 
 ### Deferred (trigger recorded)
 - Input validation of incoming arguments against `inputSchema` (draft 2020-12): tools hand-validate key params and the primary client validates its own side; a `jsonschema` dependency plus per-tool error paths is its own unit. Trigger: a second MCP client on etzah, or a malformed-args bug class showing up in practice.

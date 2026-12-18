@@ -156,14 +156,15 @@ class TestProtocolVersionCheck:
     @pytest.mark.parametrize(
         ("requested", "expected_echo"),
         [
-            (123, "int"),
-            ({"deep": [1]}, "dict"),
+            (123, "<int>"),
+            ({"deep": [1]}, "<dict>"),
             ("x" * 200, "x" * 128),
         ],
         ids=["int-requested", "dict-requested", "overlong-requested"],
     )
     def test_requested_echo_is_bounded_and_typed(self, server, requested, expected_echo):
-        """The error's ``requested`` echo is bounded to 128 chars and never non-string."""
+        """The error's ``requested`` echo is bounded to 128 chars; a non-string
+        renders as a <type-name> tag."""
         response = server.handle_tool_call(
             7, {"name": "test_tool", "_meta": {VERSION_KEY: requested}}
         )
@@ -172,6 +173,17 @@ class TestProtocolVersionCheck:
         assert response["error"]["data"] == {
             "supported": ["2026-07-28"],
             "requested": expected_echo,
+        }
+
+    def test_unsupported_version_error_data_renders_typed_tag(self, server):
+        """A non-string requested version renders as a <type-name> tag in the
+        error's data, so int 5 is never mistaken for the client-sent string "int"."""
+        response = server.handle_tool_call(7, {"name": "test_tool", "_meta": {VERSION_KEY: 5}})
+
+        assert response["error"]["code"] == UNSUPPORTED_PROTOCOL_VERSION
+        assert response["error"]["data"] == {
+            "supported": ["2026-07-28"],
+            "requested": "<int>",
         }
 
     def test_supported_modern_version_is_served(self, server):

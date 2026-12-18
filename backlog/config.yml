@@ -1,7 +1,7 @@
 project_name: "etzah-mcp-server"
 default_status: "To Do"
 statuses: ["To Do", "In Progress", "Done", "Deferred"]
-labels: [credentials, providers, tools, observability, perf, ci, tests, deferred]
+labels: [credentials, providers, tools, observability, perf, ci, tests, deferred, security, mcp, standards, review-lows, models]
 date_format: yyyy-mm-dd
 max_column_width: 20
 default_editor: "vim"

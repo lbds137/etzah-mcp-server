@@ -1,10 +1,11 @@
 ---
 id: TASK-15
 title: Log injection in handle_tool_call
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - etzah
 created_date: '2026-12-18T02:58:00Z'
-updated_date: '2026-12-18T03:05:00Z'
+updated_date: '2026-12-18T03:36:00Z'
 labels:
   - observability
   - security

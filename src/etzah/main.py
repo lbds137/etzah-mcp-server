@@ -38,9 +38,15 @@ MODERN_PROTOCOL_VERSIONS = ("2026-07-28",)
 
 
 def _bounded_echo(value: Any) -> str:
-    """A bounded, one-line-safe rendering for logs and error data: the first
-    128 chars of a string, else its type name."""
-    return value[:128] if isinstance(value, str) else type(value).__name__
+    """A bounded rendering for logs and error data: the first 128 chars of a
+    string (newlines and other control characters included), else
+    ``<type-name>``.
+
+    Not escaped. Log callers must format with ``!r`` to keep the record
+    one-line-safe; error-data callers are safe because the payload goes
+    through JSON encoding, which escapes control characters.
+    """
+    return value[:128] if isinstance(value, str) else f"<{type(value).__name__}>"
 
 
 # Try to import dotenv if available
@@ -414,7 +420,7 @@ class EtzahMCPServer:
         tool_name = params.get("name", "")
         arguments = params.get("arguments", {})
 
-        logger.info(f"Executing tool: {tool_name}")
+        logger.info(f"Executing tool: {_bounded_echo(tool_name)!r}")
 
         if tool_name is None or tool_name == "":
             log_tool_call(

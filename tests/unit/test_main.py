@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
-from etzah.main import EtzahMCPServer, main
+from etzah.main import EtzahMCPServer, _bounded_echo, main
 from etzah.tools.base import MCPTool, ToolOutput
 
 DECRYPTED_VALUE = "test-decrypted-value"
@@ -550,6 +550,51 @@ SPACES_VALUE = value with spaces"""
         assert len(request_lines) == 1
         assert "\n" not in request_lines[0]
         assert "\\n" in request_lines[0]
+
+    def test_executing_tool_log_escapes_newlines(self, monkeypatch, caplog):
+        """A tool name carrying a newline is logged escaped (repr), so the
+        line-parsed log never gains a forged second line."""
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        server = EtzahMCPServer()
+
+        with caplog.at_level(logging.DEBUG):
+            response = server.handle_tool_call(1, {"name": "evil\nINFO - forged line"})
+
+        executing_lines = [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelname == "INFO" and "Executing tool" in r.getMessage()
+        ]
+        assert len(executing_lines) == 1
+        assert "\n" not in executing_lines[0]
+        assert "\\n" in executing_lines[0]
+        assert "Unknown tool" in response["error"]["message"]
+
+    def test_executing_tool_log_bounds_echo_length(self, monkeypatch, caplog):
+        """An overlong tool name is logged truncated (128 chars), never in full."""
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        server = EtzahMCPServer()
+
+        with caplog.at_level(logging.DEBUG):
+            server.handle_tool_call(1, {"name": "y" * 10000})
+
+        executing_lines = [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelname == "INFO" and "Executing tool" in r.getMessage()
+        ]
+        assert len(executing_lines) == 1
+        assert "y" * 128 in executing_lines[0]
+        assert "y" * 130 not in executing_lines[0]
+
+    def test_bounded_echo_renders_non_string_as_typed_tag(self):
+        """A non-string renders as a <type-name> tag, not the bare type name, so
+        an int 5 is distinguishable from a client sending the string "int";
+        strings keep the first 128 chars unchanged."""
+        assert _bounded_echo(123) == "<int>"
+        assert _bounded_echo(None) == "<NoneType>"
+        assert _bounded_echo(["a"]) == "<list>"
+        assert _bounded_echo("z" * 200) == "z" * 128
 
     def test_credentials_beat_dotenv_key_on_first_tool_call(self, monkeypatch):
         """End to end: initialize defers, the first tool call decrypts, credential wins."""

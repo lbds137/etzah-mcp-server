@@ -276,6 +276,7 @@ class ListConversationsTool(MCPTool):
             "type": "object",
             "properties": {},
             "required": [],
+            "additionalProperties": False,
         }
 
     async def execute(self, parameters: dict[str, Any]) -> ToolOutput:

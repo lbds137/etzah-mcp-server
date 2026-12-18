@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 
 from etzah.main import EtzahMCPServer, main
+from etzah.tools.base import MCPTool, ToolOutput
 
 DECRYPTED_VALUE = "test-decrypted-value"
 
@@ -22,6 +23,34 @@ def decrypted(value: str = DECRYPTED_VALUE, returncode: int = 0, stderr: bytes =
 def bundle(text: str) -> Mock:
     """A decrypt result for keys.cred carrying NAME=value lines."""
     return Mock(returncode=0, stdout=text.encode(), stderr=b"")
+
+
+def _register_registry_tool(server: EtzahMCPServer, name: str = "test_tool") -> None:
+    """Register a named stub with the server's registry, the way discovery does.
+
+    handle_tool_call consults the registry before the orchestrator, so a test
+    that must reach the orchestrator (or the orchestrator-unavailable branch)
+    needs its tool registered. This goes through the registry's own
+    registration path, never a write into its tool store.
+    """
+
+    class _RegistryStubTool(MCPTool):
+        @property
+        def name(self) -> str:
+            return name
+
+        @property
+        def description(self) -> str:
+            return "test stub registered for the registry lookup"
+
+        @property
+        def input_schema(self) -> dict:
+            return {"type": "object", "properties": {}, "required": []}
+
+        async def execute(self, parameters: dict) -> ToolOutput:
+            return ToolOutput(success=True, result="ok")
+
+    server.tool_registry._register_tool_class(_RegistryStubTool)
 
 
 @pytest.fixture(autouse=True)
@@ -470,6 +499,7 @@ SPACES_VALUE = value with spaces"""
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")
         server = EtzahMCPServer()
         server._env_file_vars = {"OPENROUTER_API_KEY"}
+        _register_registry_tool(server)
 
         def _decrypt_now():
             monkeypatch.setenv("OPENROUTER_API_KEY", "credential-key-456")
@@ -512,6 +542,7 @@ SPACES_VALUE = value with spaces"""
 
         server = EtzahMCPServer()
         server._env_file_vars = {"OPENROUTER_API_KEY"}
+        _register_registry_tool(server, name="bogus_tool")
 
         mock_output = MagicMock()
         mock_output.success = True
@@ -624,6 +655,7 @@ SPACES_VALUE = value with spaces"""
         monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
         server = EtzahMCPServer()
         server.orchestrator = None
+        _register_registry_tool(server)
 
         with patch.object(EtzahMCPServer, "_load_credentials"):
             response = server.handle_tool_call(3, {"name": "test_tool"})
@@ -638,6 +670,7 @@ SPACES_VALUE = value with spaces"""
         monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
         server = EtzahMCPServer()
         server.orchestrator = None
+        _register_registry_tool(server)
 
         def _decrypt_now_works():
             monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")
@@ -666,6 +699,7 @@ SPACES_VALUE = value with spaces"""
         monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
         server = EtzahMCPServer()
         server.orchestrator = None
+        _register_registry_tool(server)
 
         with (
             patch.object(EtzahMCPServer, "_load_credentials") as mock_load,
@@ -688,6 +722,7 @@ SPACES_VALUE = value with spaces"""
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-123")
         server = EtzahMCPServer()
         server.orchestrator = None
+        _register_registry_tool(server)
 
         with (
             patch.object(EtzahMCPServer, "_load_credentials"),
@@ -705,6 +740,7 @@ SPACES_VALUE = value with spaces"""
         monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
         server = EtzahMCPServer()
         server.orchestrator = None
+        _register_registry_tool(server)
 
         with patch.object(EtzahMCPServer, "_load_credentials"):
             response = server.handle_tool_call(14, {"name": "test_tool"})
@@ -717,6 +753,7 @@ SPACES_VALUE = value with spaces"""
         """Successful tool calls must set isError: false."""
         server = EtzahMCPServer()
 
+        _register_registry_tool(server)
         server.orchestrator = MagicMock()
         mock_output = MagicMock()
         mock_output.success = True
@@ -737,7 +774,7 @@ SPACES_VALUE = value with spaces"""
         assert response["result"]["isError"] is False
 
     def test_handle_tools_call_missing_name(self):
-        """Missing tool name must return isError: true without touching orchestrator."""
+        """Missing tool name must be a -32602 protocol error without touching orchestrator."""
         server = EtzahMCPServer()
         server.orchestrator = MagicMock()
 
@@ -745,12 +782,37 @@ SPACES_VALUE = value with spaces"""
 
         assert response["jsonrpc"] == "2.0"
         assert response["id"] == 5
-        assert response["result"]["isError"] is True
-        assert "Tool name is required" in response["result"]["content"][0]["text"]
+        assert response["error"]["code"] == -32602
+        assert "Tool name is required" in response["error"]["message"]
+        server.orchestrator.execute_tool.assert_not_called()
+
+    def test_unknown_tool_name_is_a_protocol_error(self):
+        """Unknown tool is a -32602 protocol error; a registered tool still runs."""
+        server = EtzahMCPServer()
+        server.orchestrator = MagicMock()
+
+        response = server.handle_tool_call(30, {"name": "no_such_tool"})
+        assert response["jsonrpc"] == "2.0"
+        assert response["id"] == 30
+        assert response["error"]["code"] == -32602
+        assert "no_such_tool" in response["error"]["message"]
+
+        _register_registry_tool(server)
+        mock_output = MagicMock()
+        mock_output.success = True
+        mock_output.result = "Tool result"
+
+        async def _fake_exec(**_kw):
+            return mock_output
+
+        server.orchestrator.execute_tool = _fake_exec
+        known = server.handle_tool_call(31, {"name": "test_tool"})
+        assert known["result"]["isError"] is False
 
     def test_handle_tools_call_orchestrator_returns_failure(self):
         """Orchestrator-reported failures must set isError: true."""
         server = EtzahMCPServer()
+        _register_registry_tool(server)
         server.orchestrator = MagicMock()
         mock_output = MagicMock()
         mock_output.success = False
@@ -765,22 +827,31 @@ SPACES_VALUE = value with spaces"""
         assert response["result"]["isError"] is True
         assert "boom" in response["result"]["content"][0]["text"]
 
-    def test_handle_tools_call_exception(self):
-        """Unexpected exceptions must set isError: true, not crash the server."""
+    def test_uncontrolled_exception_is_a_protocol_error_and_server_survives(self):
+        """An orchestrator crash becomes -32603 at the JSON-RPC layer; the server lives on."""
         server = EtzahMCPServer()
         server.orchestrator = MagicMock()
+        _register_registry_tool(server)
 
         async def _raising(**_kw):
             raise Exception("Test error")
 
         server.orchestrator.execute_tool = _raising
 
-        response = server.handle_tool_call(7, {"name": "test_tool"})
+        call = {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "test_tool"}}
+        response = server.server._process_request(json.dumps(call))
 
         assert response["jsonrpc"] == "2.0"
         assert response["id"] == 7
-        assert response["result"]["isError"] is True
-        assert "Test error" in response["result"]["content"][0]["text"]
+        assert response["error"]["code"] == -32603
+        assert "Test error" in response["error"]["message"]
+
+        ping = {"jsonrpc": "2.0", "id": 8, "method": "ping", "params": {}}
+        assert server.server._process_request(json.dumps(ping)) == {
+            "jsonrpc": "2.0",
+            "id": 8,
+            "result": {},
+        }
 
     def test_early_exit_missing_tool_name_emits_one_tool_call_log(self, caplog):
         """Missing tool_name early exit emits exactly one structured tool_call line."""
@@ -789,7 +860,7 @@ SPACES_VALUE = value with spaces"""
         server.orchestrator = MagicMock()
 
         response = server.handle_tool_call(21, {})
-        assert response["result"]["isError"] is True
+        assert response["error"]["code"] == -32602
 
         records = [
             rec.getMessage()
@@ -815,8 +886,8 @@ SPACES_VALUE = value with spaces"""
 
         assert response["jsonrpc"] == "2.0"
         assert response["id"] == 23
-        assert response["result"]["isError"] is True
-        assert "Tool name must be a string" in response["result"]["content"][0]["text"]
+        assert response["error"]["code"] == -32602
+        assert "Tool name must be a string" in response["error"]["message"]
         server.orchestrator.execute_tool.assert_not_called()
 
         records = [
@@ -838,6 +909,7 @@ SPACES_VALUE = value with spaces"""
         monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
         server = EtzahMCPServer()
         server.orchestrator = None
+        _register_registry_tool(server, name="ask")
 
         with patch.object(EtzahMCPServer, "_load_credentials"):
             response = server.handle_tool_call(22, {"name": "ask"})
@@ -866,6 +938,7 @@ class TestToolCallProgress:
         from etzah.tools.base import report_progress
 
         server = EtzahMCPServer()
+        _register_registry_tool(server, name="debate")
         server.orchestrator = MagicMock()
         server.server.send_notification = MagicMock()
         output = MagicMock(success=True, result="done")
@@ -1000,11 +1073,12 @@ class TestMainFunction:
         with patch.object(server.server, "run") as mock_run:
             with patch("etzah.main.sys.stdout"):
                 with patch("etzah.main.sys.stderr"):
-                    with patch("etzah.main.os.fdopen") as mock_fdopen:
-                        # Mock fdopen to return mock file objects
-                        mock_fdopen.return_value = MagicMock()
+                    with patch("etzah.main.sys.stdin"):
+                        with patch("etzah.main.os.fdopen") as mock_fdopen:
+                            # Mock fdopen to return mock file objects
+                            mock_fdopen.return_value = MagicMock()
 
-                        server.run()
+                            server.run()
 
         # Verify JSON-RPC server was run
         mock_run.assert_called_once()

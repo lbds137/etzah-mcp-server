@@ -1,5 +1,16 @@
 # Carried lows (ride the next PR in the same area)
 
+- From PR #130 review (area: docs): README disclosure — "The one exception:
+  changes to the review workflow itself, which the maintainer reviews and
+  merges by hand." is a sentence fragment. Suggested: "The one exception is
+  changes to the review workflow itself, which the maintainer reviews and
+  merges by hand."
+
+- From PR #130 review (area: docs, optional): the disclosure's first sentence
+  still asserts strict "Every change lands by pull request after an automated
+  AI review", qualified only by the next sentence's carve-out; "With one
+  exception, every change…" would make it true on its own.
+
 - From PR #126 review (area: registry tests): the name-failure test
   asserts `list_tools() == []` but not `_tool_classes`. Both dicts are
   written together today; asserting

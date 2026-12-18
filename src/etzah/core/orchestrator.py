@@ -35,6 +35,7 @@ class ConversationOrchestrator:
         call_started = time.monotonic()
         req_private_only = isinstance(parameters, dict) and parameters.get("private_only") is True
 
+        # handle_tool_call pre-validates the name; this copy stays for direct execute_tool callers.
         if not isinstance(tool_name, str):
             safe_name = sanitize_tool(tool_name)
             output = ToolOutput(success=False, error="Tool name must be a string")

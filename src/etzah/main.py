@@ -12,12 +12,13 @@ from os import PathLike
 from typing import IO, Any
 
 from . import __version__
-from .core.observability import log_tool_call
+from .core.observability import log_tool_call, sanitize_tool
 from .core.orchestrator import ConversationOrchestrator
 from .core.registry import ToolRegistry
 from .credentials import load_credentials
 from .json_rpc import (
     ERROR_INVALID_PARAMS,
+    ERROR_UNSUPPORTED_PROTOCOL_VERSION,
     JsonRpcServer,
     create_error_response,
     create_result_response,
@@ -29,6 +30,10 @@ from .tools.base import ProgressCallback, progress_reporter
 # Protocol versions this server implements. The first entry is the default
 # returned when the client requests an unknown version (spec-compliant fallback).
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05",)
+
+# The modern era: a client sends its protocol version in every request's
+# `_meta` and never calls initialize. server/discover advertises these.
+MODERN_PROTOCOL_VERSIONS = ("2026-07-28",)
 
 # Try to import dotenv if available
 try:
@@ -87,6 +92,10 @@ class EtzahMCPServer:
 
         self.model_manager: ModelManager | None = None
         self.tool_registry = ToolRegistry()
+        # Discover here, not in initialize: a modern client never sends
+        # initialize, and would otherwise see an empty tools/list.
+        self.tool_registry.discover_tools()
+        logger.info(f"Registered {len(self.tool_registry.list_tools())} tools")
         self.cache = ResponseCache(max_size=100, ttl_seconds=3600)
         self.orchestrator: ConversationOrchestrator | None = None
         self._last_key_retry: float | None = None
@@ -227,6 +236,7 @@ class EtzahMCPServer:
         self.server.register_handler("tools/list", self.handle_tools_list)
         self.server.register_handler("tools/call", self.handle_tool_call)
         self.server.register_handler("ping", self.handle_ping)
+        self.server.register_handler("server/discover", self.handle_discover)
 
     def handle_initialize(self, request_id: Any, params: dict[str, Any]) -> dict[str, Any]:
         """Handle initialization request."""
@@ -256,9 +266,6 @@ class EtzahMCPServer:
         else:
             logger.info("Stored keys decrypt on the first tool call")
 
-        self.tool_registry.discover_tools()
-        logger.info(f"Registered {len(self.tool_registry.list_tools())} tools")
-
         # Negotiate protocol version: echo the client's version if we support
         # it, otherwise fall back to our latest supported version.
         client_version = params.get("protocolVersion", "")
@@ -284,12 +291,73 @@ class EtzahMCPServer:
             },
         )
 
+    def _protocol_version_error(
+        self, request_id: Any, params: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """The -32022 error for a request naming a protocol version this server
+        does not serve, or None when the request may proceed.
+
+        A modern client puts its version in
+        `params._meta["io.modelcontextprotocol/protocolVersion"]` and the server
+        checks it on every request, statelessly. A request that names no version
+        is served. initialize never comes through here: it is the legacy
+        channel, and a dual-era server answers it normally.
+        """
+        meta = params.get("_meta") or {}
+        requested = (
+            meta.get("io.modelcontextprotocol/protocolVersion") if isinstance(meta, dict) else None
+        )
+        if requested is not None and requested not in MODERN_PROTOCOL_VERSIONS:
+            return create_error_response(
+                request_id,
+                ERROR_UNSUPPORTED_PROTOCOL_VERSION,
+                "Unsupported protocol version",
+                {"supported": list(MODERN_PROTOCOL_VERSIONS), "requested": requested},
+            )
+        return None
+
+    def handle_discover(self, request_id: Any, params: dict[str, Any]) -> dict[str, Any]:
+        """Answer server/discover (MCP 2026-07-28): the modern client's first call."""
+        version_error = self._protocol_version_error(request_id, params)
+        if version_error is not None:
+            return version_error
+
+        return create_result_response(
+            request_id,
+            {
+                "resultType": "complete",
+                "supportedVersions": list(MODERN_PROTOCOL_VERSIONS),
+                "capabilities": {"tools": {}},
+                "_meta": {
+                    "io.modelcontextprotocol/serverInfo": {
+                        "name": "etzah-mcp-server",
+                        "version": __version__,
+                    }
+                },
+                "instructions": (
+                    "Multi-model AI collaboration: ask, code_review, debug, "
+                    "refactor, brainstorm, test_cases, explain, "
+                    "synthesize_perspectives, debate, and multi-turn conversation "
+                    "tools. Every tool accepts an optional model override; "
+                    "set_model changes the default. GLM models route via the Z.ai "
+                    "coding plan; everything else via OpenRouter."
+                ),
+            },
+        )
+
     def handle_ping(self, request_id: Any, params: dict[str, Any]) -> dict[str, Any]:
         """Handle liveness ping (MCP spec: empty-object result)."""
+        version_error = self._protocol_version_error(request_id, params)
+        if version_error is not None:
+            return version_error
         return create_result_response(request_id, {})
 
     def handle_tools_list(self, request_id: Any, params: dict[str, Any]) -> dict[str, Any]:
         """Handle tool list request."""
+        version_error = self._protocol_version_error(request_id, params)
+        if version_error is not None:
+            return version_error
+
         # Get tool definitions from registry
         tool_defs = self.tool_registry.get_mcp_tool_definitions()
 
@@ -317,6 +385,10 @@ class EtzahMCPServer:
         successful. An unhandled crash propagates to the JSON-RPC layer,
         which maps it to a -32603 internal error.
         """
+        version_error = self._protocol_version_error(request_id, params)
+        if version_error is not None:
+            return version_error
+
         started = time.monotonic()
         tool_name = params.get("name", "")
         arguments = params.get("arguments", {})
@@ -357,7 +429,7 @@ class EtzahMCPServer:
                 error_type="UnknownTool",
             )
             return create_error_response(
-                request_id, ERROR_INVALID_PARAMS, f"Unknown tool: {tool_name}"
+                request_id, ERROR_INVALID_PARAMS, f"Unknown tool: {sanitize_tool(tool_name)}"
             )
 
         if not self.orchestrator and (
@@ -449,8 +521,13 @@ class EtzahMCPServer:
 
         # Configure unbuffered, explicitly UTF-8 output for proper MCP
         # communication; a non-ASCII request under a C/POSIX locale must not
-        # garble on decode, so the reading side is pinned too.
-        sys.stdin = os.fdopen(sys.stdin.fileno(), "r", encoding="utf-8")
+        # garble on decode, so the reading side is pinned too. stdin also
+        # decodes with errors="replace": a strict decode raises on a line that
+        # is not UTF-8, and _read_message maps that exception to None, which
+        # its caller takes for EOF and shuts the server down silently. With
+        # replace, the bad bytes become U+FFFD, json.loads rejects the line
+        # and the client gets a -32700 parse error instead of a dead server.
+        sys.stdin = os.fdopen(sys.stdin.fileno(), "r", encoding="utf-8", errors="replace")
         sys.stdout = os.fdopen(sys.stdout.fileno(), "w", 1, encoding="utf-8")
         sys.stderr = os.fdopen(sys.stderr.fileno(), "w", 1, encoding="utf-8")
 

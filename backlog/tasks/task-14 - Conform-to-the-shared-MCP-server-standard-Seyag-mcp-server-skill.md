@@ -5,7 +5,7 @@ status: Done
 assignee:
   - etzah
 created_date: '2026-12-17T23:13:00Z'
-updated_date: '2026-12-18T02:57:00Z'
+updated_date: '2026-12-18T03:05:00Z'
 labels:
   - mcp
   - standards
@@ -19,6 +19,19 @@ ordinal: 14000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Lila 12-17 18:12: one standard for all MCP development, and the MCPs we build brought in line with it. Seyag is writing an mcp-server skill (tool naming and descriptions, schemas, error results vs exceptions, transport, logging to stderr only, timeouts, tests). Once it merges: audit Etzah against it, file each gap as a checklist item here, fix them in PRs. Blocked until the skill lands; Deck tells this repo when it does.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: etzah
+created: 2026-12-18T03:05:00Z
+
+---
+
+Closed 2026-12-18 UTC: all six audit gaps fixed in PR #114 (error channels, no-param schemas, UTF-8 stdio) and PR #115 (dual-era protocol, server/discover, -32022). The deferred item (schema validation of arguments) keeps its recorded trigger.
+
+---
+<!-- COMMENTS:END -->
 
 ## Audit vs the standard (2026-12-17 EST, skill @ a7b05fcf, etzah @ f27bdd8)
 

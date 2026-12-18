@@ -37,18 +37,13 @@ class TestToolRegistry:
         assert len(registry._tool_classes) == 0
 
     def test_register_tool_class(self):
-        """Test registering a tool class."""
+        """Registering through the public API lists the tool and serves its instance and class."""
         registry = ToolRegistry()
+        registry.register_tool_class(MockTool)
 
-        # Manually register tool (simulating what discover_tools does)
-        tool = MockTool()
-        registry._tools[tool.name] = tool
-        registry._tool_classes[tool.name] = MockTool
-
-        assert "mock_tool" in registry._tools
-        assert "mock_tool" in registry._tool_classes
-        assert isinstance(registry._tools["mock_tool"], MockTool)
-        assert registry._tool_classes["mock_tool"] == MockTool
+        assert registry.list_tools() == ["mock_tool"]
+        assert isinstance(registry.get_tool("mock_tool"), MockTool)
+        assert registry.get_tool_class("mock_tool") is MockTool
 
     def test_discover_tools_finds_the_real_tools(self):
         """Test discovery from source registers every concrete tool."""

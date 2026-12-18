@@ -1,5 +1,6 @@
 """Unit tests for the tool registry."""
 
+import logging
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -46,14 +47,36 @@ class TestToolRegistry:
         assert registry.get_tool_class("mock_tool") is MockTool
 
     def test_register_tool_class_duplicate_warns_and_skips(self, caplog):
-        """A duplicate registration logs a warning and keeps exactly one entry."""
+        """A duplicate registration logs a warning and keeps the first instance."""
         registry = ToolRegistry()
         registry.register_tool_class(MockTool)
+        first = registry.get_tool("mock_tool")
         registry.register_tool_class(MockTool)
 
         assert registry.list_tools() == ["mock_tool"]
         assert registry.get_tool_class("mock_tool") is MockTool
-        assert "already registered" in caplog.text
+        assert registry.get_tool("mock_tool") is first
+        assert any(
+            r.levelno == logging.WARNING and "already registered" in r.getMessage()
+            for r in caplog.records
+        )
+
+    def test_register_tool_class_logs_and_skips_on_name_failure(self, caplog):
+        """A tool whose name lookup fails is logged and not registered."""
+
+        class BadNameTool(MockTool):
+            @property
+            def name(self) -> str:
+                raise RuntimeError("boom")
+
+        registry = ToolRegistry()
+        registry.register_tool_class(BadNameTool)
+
+        assert registry.list_tools() == []
+        assert any(
+            r.levelno == logging.ERROR and "Failed to register tool" in r.getMessage()
+            for r in caplog.records
+        )
 
     def test_discover_tools_finds_the_real_tools(self):
         """Test discovery from source registers every concrete tool."""

@@ -95,8 +95,10 @@ class TestServerDiscover:
         assert server_info["name"] == "etzah-mcp-server"
         assert server_info["version"] == __version__
         assert isinstance(result["instructions"], str) and result["instructions"]
-        # The instructions name real tools: the list comes from the registry.
-        assert "ask" in result["instructions"]
+        # The instructions name every tool the registry serves (the old hardcoded
+        # paragraph named only a subset, so this pins the registry source).
+        names = {t["name"] for t in server.tool_registry.get_mcp_tool_definitions()}
+        assert names and all(name in result["instructions"] for name in names)
 
     def test_server_discover_is_routed_by_method_name(self, server):
         """A client reaches the handler through the JSON-RPC method name."""

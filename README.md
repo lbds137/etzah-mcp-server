@@ -256,7 +256,7 @@ mcp__etzah__list_models(provider="moonshotai")
 
 ## AI-assisted development
 
-Development of Etzah is AI-assisted, using several AI models from multiple providers, openly labeled as such. Every change lands by pull request after an automated AI review, the full automated test suite and CI; green checks merge it automatically, and the maintainer decides product and design questions.
+Development of Etzah is AI-assisted, using several AI models from multiple providers, openly labeled as such. Every change lands by pull request after an automated AI review, the full automated test suite and CI; green checks merge it automatically (changes to the review workflow itself are merged by the maintainer), and the maintainer decides product and design questions.
 
 ## License
 

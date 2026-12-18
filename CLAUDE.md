@@ -115,7 +115,7 @@ fills its project slots.
 - **Step 0 for a bare worktree:** `python -m venv .venv && .venv/bin/pip install -e ".[dev]"`.
   The Makefile falls back to the system `python` when there is no `.venv`, and it has no ruff,
   so without this the first gate fails for reasons unrelated to the diff. The dev extras are
-  declared in `setup.py`, not `pyproject.toml`. Step 0 builds on the system Python 3.13; 3.12
+  declared in `setup.py`, not `pyproject.toml`. Step 0 builds on the system Python 3.14; 3.12
   compatibility is checked only by CI.
 - **The step-0 self-heal block in the delegation skill is the one sanctioned `git reset --hard`
   in this repo.**
@@ -355,6 +355,7 @@ vim ~/.claude-mcp-servers/etzah/.env     # Optional settings (default model, TTL
 
 ## Version History
 
+- **v5.0.0**: MCP registration key and credential store renamed; versioning restored
 - **v4.0.0**: Etzah - Multi-model support via OpenRouter
 - **v3.0.0**: Modular architecture with bundler
 - **v2.0.0**: Dual-model support with fallback

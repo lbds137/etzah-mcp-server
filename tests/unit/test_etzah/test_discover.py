@@ -95,6 +95,8 @@ class TestServerDiscover:
         assert server_info["name"] == "etzah-mcp-server"
         assert server_info["version"] == __version__
         assert isinstance(result["instructions"], str) and result["instructions"]
+        # The instructions open with the pinned tool-list lead-in.
+        assert result["instructions"].startswith("Tools: ")
         # The instructions name every tool the registry serves (the old hardcoded
         # paragraph named only a subset, so this pins the registry source).
         names = {t["name"] for t in server.tool_registry.get_mcp_tool_definitions()}

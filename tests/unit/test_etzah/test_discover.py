@@ -95,6 +95,8 @@ class TestServerDiscover:
         assert server_info["name"] == "etzah-mcp-server"
         assert server_info["version"] == __version__
         assert isinstance(result["instructions"], str) and result["instructions"]
+        # The instructions name real tools: the list comes from the registry.
+        assert "ask" in result["instructions"]
 
     def test_server_discover_is_routed_by_method_name(self, server):
         """A client reaches the handler through the JSON-RPC method name."""
@@ -131,6 +133,42 @@ class TestProtocolVersionCheck:
             "requested": "1900-01-01",
         }
         execute_tool.assert_not_awaited()
+
+    @pytest.mark.parametrize("bad_params", [None, [1, 2]], ids=["null-params", "list-params"])
+    @pytest.mark.parametrize(("handler_name", "_params"), GATED_HANDLERS)
+    def test_non_object_params_are_invalid_params(self, server, handler_name, _params, bad_params):
+        """Explicit non-object params are a -32602 protocol error, not a crash."""
+        execute_tool = _mock_orchestrator(server)
+        _register_registry_tool(server)
+
+        response = getattr(server, handler_name)(7, bad_params)
+
+        assert response["jsonrpc"] == "2.0"
+        assert response["id"] == 7
+        assert response["error"]["code"] == -32602
+        assert response["error"]["message"] == "params must be an object when present"
+        execute_tool.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        ("requested", "expected_echo"),
+        [
+            (123, "int"),
+            ({"deep": [1]}, "dict"),
+            ("x" * 200, "x" * 128),
+        ],
+        ids=["int-requested", "dict-requested", "overlong-requested"],
+    )
+    def test_requested_echo_is_bounded_and_typed(self, server, requested, expected_echo):
+        """The error's ``requested`` echo is bounded to 128 chars and never non-string."""
+        response = server.handle_tool_call(
+            7, {"name": "test_tool", "_meta": {VERSION_KEY: requested}}
+        )
+
+        assert response["error"]["code"] == UNSUPPORTED_PROTOCOL_VERSION
+        assert response["error"]["data"] == {
+            "supported": ["2026-07-28"],
+            "requested": expected_echo,
+        }
 
     def test_supported_modern_version_is_served(self, server):
         execute_tool = _mock_orchestrator(server)

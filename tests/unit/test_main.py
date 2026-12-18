@@ -381,12 +381,7 @@ SPACES_VALUE = value with spaces"""
 
         # Mock the model manager initialization
         with patch.object(server, "_initialize_model_manager", return_value=True):
-            # Mock tool registry
-            with patch.object(server.tool_registry, "discover_tools"):
-                with patch.object(
-                    server.tool_registry, "list_tools", return_value=["tool1", "tool2"]
-                ):
-                    response = server.handle_initialize(1, {})
+            response = server.handle_initialize(1, {})
 
         assert response["jsonrpc"] == "2.0"
         assert response["id"] == 1
@@ -395,14 +390,21 @@ SPACES_VALUE = value with spaces"""
         assert response["result"]["serverInfo"]["name"] == "etzah-mcp-server"
         assert response["result"]["serverInfo"]["version"] == "5.0.0"
 
+    def test_initialize_with_null_params_is_invalid_params(self):
+        """Explicit non-object params on initialize are -32602, not an internal error."""
+        server = EtzahMCPServer()
+
+        response = server.handle_initialize(1, None)
+
+        assert response["error"]["code"] == -32602
+        assert response["error"]["message"] == "params must be an object when present"
+
     def test_handle_initialize_without_api_key(self):
         """Initialize must still succeed without an API key; tool calls fail later."""
         server = EtzahMCPServer()
 
         with patch.object(server, "_initialize_model_manager", return_value=False):
-            with patch.object(server.tool_registry, "discover_tools"):
-                with patch.object(server.tool_registry, "list_tools", return_value=[]):
-                    response = server.handle_initialize(1, {})
+            response = server.handle_initialize(1, {})
 
         assert response["jsonrpc"] == "2.0"
         assert response["id"] == 1
@@ -418,8 +420,6 @@ SPACES_VALUE = value with spaces"""
 
         with (
             patch.object(server, "_initialize_model_manager") as mock_init,
-            patch.object(server.tool_registry, "discover_tools"),
-            patch.object(server.tool_registry, "list_tools", return_value=[]),
             caplog.at_level(logging.DEBUG),
         ):
             server.handle_initialize(1, {})
@@ -444,8 +444,6 @@ SPACES_VALUE = value with spaces"""
             patch.object(EtzahMCPServer, "_load_credentials", calls.credentials),
             patch("etzah.main.ModelManager", calls.model_manager),
             patch("etzah.main.ConversationOrchestrator"),
-            patch.object(server.tool_registry, "discover_tools"),
-            patch.object(server.tool_registry, "list_tools", return_value=[]),
         ):
             server.handle_initialize(1, {})
 
@@ -460,11 +458,7 @@ SPACES_VALUE = value with spaces"""
         server.orchestrator = object()
         before_mm = server.model_manager
         before_orch = server.orchestrator
-        with (
-            patch.object(server, "_load_credentials") as mock_load,
-            patch.object(server.tool_registry, "discover_tools"),
-            patch.object(server.tool_registry, "list_tools", return_value=[]),
-        ):
+        with patch.object(server, "_load_credentials") as mock_load:
             server.handle_initialize(1, {})
         mock_load.assert_not_called()
         assert server.model_manager is before_mm
@@ -478,8 +472,6 @@ SPACES_VALUE = value with spaces"""
 
         with (
             patch.object(server, "_initialize_model_manager") as mock_init,
-            patch.object(server.tool_registry, "discover_tools"),
-            patch.object(server.tool_registry, "list_tools", return_value=[]),
             caplog.at_level(logging.DEBUG),
         ):
             server.handle_initialize(1, {})
@@ -516,8 +508,6 @@ SPACES_VALUE = value with spaces"""
             patch.object(EtzahMCPServer, "_load_credentials", side_effect=_decrypt_now),
             patch("etzah.main.ModelManager") as mock_manager_cls,
             patch("etzah.main.ConversationOrchestrator") as mock_orch_cls,
-            patch.object(server.tool_registry, "discover_tools"),
-            patch.object(server.tool_registry, "list_tools", return_value=[]),
         ):
             mock_orch_cls.return_value.execute_tool = _fake_exec
             server.handle_initialize(1, {})
@@ -559,8 +549,6 @@ SPACES_VALUE = value with spaces"""
             ) as mock_run,
             patch("etzah.main.ModelManager") as mock_manager_cls,
             patch("etzah.main.ConversationOrchestrator") as mock_orch_cls,
-            patch.object(server.tool_registry, "discover_tools"),
-            patch.object(server.tool_registry, "list_tools", return_value=[]),
         ):
             mock_orch_cls.return_value.execute_tool = _fake_exec
             server.handle_initialize(1, {})
@@ -601,8 +589,6 @@ SPACES_VALUE = value with spaces"""
             ),
             patch("etzah.main.ModelManager", side_effect=_fake_manager) as mock_manager_cls,
             patch("etzah.main.ConversationOrchestrator"),
-            patch.object(server.tool_registry, "discover_tools"),
-            patch.object(server.tool_registry, "list_tools", return_value=[]),
         ):
             server.handle_initialize(1, {})
 
@@ -613,18 +599,14 @@ SPACES_VALUE = value with spaces"""
         """Server must echo the client's protocolVersion when it supports it."""
         server = EtzahMCPServer()
         with patch.object(server, "_initialize_model_manager", return_value=True):
-            with patch.object(server.tool_registry, "discover_tools"):
-                with patch.object(server.tool_registry, "list_tools", return_value=[]):
-                    response = server.handle_initialize(1, {"protocolVersion": "2024-11-05"})
+            response = server.handle_initialize(1, {"protocolVersion": "2024-11-05"})
         assert response["result"]["protocolVersion"] == "2024-11-05"
 
     def test_handle_initialize_falls_back_for_unknown_protocol_version(self):
         """Unknown versions must be downgraded to a supported one."""
         server = EtzahMCPServer()
         with patch.object(server, "_initialize_model_manager", return_value=True):
-            with patch.object(server.tool_registry, "discover_tools"):
-                with patch.object(server.tool_registry, "list_tools", return_value=[]):
-                    response = server.handle_initialize(1, {"protocolVersion": "9999-01-01"})
+            response = server.handle_initialize(1, {"protocolVersion": "9999-01-01"})
         assert response["result"]["protocolVersion"] == "2024-11-05"
 
     def test_handle_ping_returns_empty_result(self):

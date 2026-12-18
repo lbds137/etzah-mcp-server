@@ -45,6 +45,16 @@ class TestToolRegistry:
         assert isinstance(registry.get_tool("mock_tool"), MockTool)
         assert registry.get_tool_class("mock_tool") is MockTool
 
+    def test_register_tool_class_duplicate_warns_and_skips(self, caplog):
+        """A duplicate registration logs a warning and keeps exactly one entry."""
+        registry = ToolRegistry()
+        registry.register_tool_class(MockTool)
+        registry.register_tool_class(MockTool)
+
+        assert registry.list_tools() == ["mock_tool"]
+        assert registry.get_tool_class("mock_tool") is MockTool
+        assert "already registered" in caplog.text
+
     def test_discover_tools_finds_the_real_tools(self):
         """Test discovery from source registers every concrete tool."""
         registry = ToolRegistry()

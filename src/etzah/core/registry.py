@@ -67,7 +67,11 @@ class ToolRegistry:
                 logger.error(f"Failed to import tool from {tool_file}: {e}")
 
     def register_tool_class(self, tool_class: type[MCPTool]) -> None:
-        """Register a tool class (public API; a duplicate name logs a warning and is skipped)."""
+        """Register a tool class (public API; a duplicate name logs a warning and is skipped).
+
+        A failure instantiating the class or reading its ``name`` is logged and the tool is
+        skipped: discovery relies on log-and-continue.
+        """
         try:
             # Instantiate the tool to get its metadata
             tool_instance = tool_class()

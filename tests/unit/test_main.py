@@ -51,7 +51,7 @@ def _register_registry_tool(server: EtzahMCPServer, name: str = "test_tool") -> 
         async def execute(self, parameters: dict) -> ToolOutput:
             return ToolOutput(success=True, result="ok")
 
-    server.tool_registry._register_tool_class(_RegistryStubTool)
+    server.tool_registry.register_tool_class(_RegistryStubTool)
 
 
 @pytest.fixture(autouse=True)
@@ -585,7 +585,7 @@ SPACES_VALUE = value with spaces"""
         ]
         assert len(executing_lines) == 1
         assert "y" * 128 in executing_lines[0]
-        assert "y" * 130 not in executing_lines[0]
+        assert "y" * 129 not in executing_lines[0]
 
     def test_bounded_echo_renders_non_string_as_typed_tag(self):
         """A non-string renders as a <type-name> tag, not the bare type name, so

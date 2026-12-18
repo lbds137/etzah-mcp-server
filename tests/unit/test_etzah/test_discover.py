@@ -49,7 +49,7 @@ def _register_registry_tool(server: EtzahMCPServer, name: str = "test_tool") -> 
         async def execute(self, parameters: dict) -> ToolOutput:
             return ToolOutput(success=True, result="ok")
 
-    server.tool_registry._register_tool_class(_RegistryStubTool)
+    server.tool_registry.register_tool_class(_RegistryStubTool)
 
 
 def _mock_orchestrator(server: EtzahMCPServer) -> AsyncMock:

@@ -61,13 +61,13 @@ class ToolRegistry:
                         and obj.__module__ == module.__name__
                     ):
                         logger.debug(f"Found tool class: {name}")
-                        self._register_tool_class(obj)
+                        self.register_tool_class(obj)
 
             except Exception as e:
                 logger.error(f"Failed to import tool from {tool_file}: {e}")
 
-    def _register_tool_class(self, tool_class: type[MCPTool]) -> None:
-        """Register a tool class."""
+    def register_tool_class(self, tool_class: type[MCPTool]) -> None:
+        """Register a tool class (public API; a duplicate name logs a warning and is skipped)."""
         try:
             # Instantiate the tool to get its metadata
             tool_instance = tool_class()

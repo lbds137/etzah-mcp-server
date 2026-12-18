@@ -526,6 +526,30 @@ SPACES_VALUE = value with spaces"""
         ]
         assert len(request_lines) == 1
         assert "int" in request_lines[0]
+        # The value is absent in its raw form: only the type name is logged.
+        assert "123" not in request_lines[0]
+
+    def test_initialize_newline_version_log_stays_one_line(self, monkeypatch, caplog):
+        """A requested version carrying a newline is logged escaped (repr), so the
+        line-parsed log never gains a fake second line."""
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        server = EtzahMCPServer()
+
+        with (
+            patch.object(server, "_initialize_model_manager"),
+            caplog.at_level(logging.DEBUG),
+        ):
+            response = server.handle_initialize(1, {"protocolVersion": "x\ny"})
+
+        assert response["result"]["protocolVersion"] == "2024-11-05"
+        request_lines = [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelname == "INFO" and "Client requested protocolVersion" in r.getMessage()
+        ]
+        assert len(request_lines) == 1
+        assert "\n" not in request_lines[0]
+        assert "\\n" in request_lines[0]
 
     def test_credentials_beat_dotenv_key_on_first_tool_call(self, monkeypatch):
         """End to end: initialize defers, the first tool call decrypts, credential wins."""

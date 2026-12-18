@@ -36,6 +36,13 @@ LEGACY_PROTOCOL_VERSIONS = ("2024-11-05",)
 # `_meta` and never calls initialize. server/discover advertises these.
 MODERN_PROTOCOL_VERSIONS = ("2026-07-28",)
 
+
+def _bounded_echo(value: Any) -> str:
+    """A bounded, one-line-safe rendering for logs and error data: the first
+    128 chars of a string, else its type name."""
+    return value[:128] if isinstance(value, str) else type(value).__name__
+
+
 # Try to import dotenv if available
 try:
     from dotenv import load_dotenv
@@ -280,13 +287,8 @@ class EtzahMCPServer:
         else:
             protocol_version = LEGACY_PROTOCOL_VERSIONS[0]
             if client_version:
-                requested_echo = (
-                    client_version[:128]
-                    if isinstance(client_version, str)
-                    else type(client_version).__name__
-                )
                 logger.info(
-                    f"Client requested protocolVersion={requested_echo}; "
+                    f"Client requested protocolVersion={_bounded_echo(client_version)!r}; "
                     f"responding with supported version {protocol_version!r}"
                 )
 
@@ -323,14 +325,14 @@ class EtzahMCPServer:
             meta.get("io.modelcontextprotocol/protocolVersion") if isinstance(meta, dict) else None
         )
         if requested is not None and requested not in MODERN_PROTOCOL_VERSIONS:
-            requested_echo = (
-                requested[:128] if isinstance(requested, str) else type(requested).__name__
-            )
             return create_error_response(
                 request_id,
                 ERROR_UNSUPPORTED_PROTOCOL_VERSION,
                 "Unsupported protocol version",
-                {"supported": list(MODERN_PROTOCOL_VERSIONS), "requested": requested_echo},
+                {
+                    "supported": list(MODERN_PROTOCOL_VERSIONS),
+                    "requested": _bounded_echo(requested),
+                },
             )
         return None
 

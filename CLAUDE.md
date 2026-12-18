@@ -115,8 +115,8 @@ fills its project slots.
 - **Step 0 for a bare worktree:** `python -m venv .venv && .venv/bin/pip install -e ".[dev]"`.
   The Makefile falls back to the system `python` when there is no `.venv`, and it has no ruff,
   so without this the first gate fails for reasons unrelated to the diff. The dev extras are
-  declared in `setup.py`, not `pyproject.toml`. Step 0 builds on the system Python 3.14; 3.12
-  compatibility is checked only by CI.
+  declared in `setup.py`, not `pyproject.toml`. Step 0 builds on the system Python 3.14; 3.12 and 3.13
+  compatibility are checked only by CI (3.14 is not in the CI matrix).
 - **The step-0 self-heal block in the delegation skill is the one sanctioned `git reset --hard`
   in this repo.**
 - **Gate** (what the commit hook, the cloud suite and CI run; copy into every spec, run one

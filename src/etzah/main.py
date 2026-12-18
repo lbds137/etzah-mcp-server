@@ -27,8 +27,9 @@ from .manager import ModelManager
 from .services.cache import ResponseCache
 from .tools.base import ProgressCallback, progress_reporter
 
-# Protocol versions this server implements. The first entry is the default
-# returned when the client requests an unknown version (spec-compliant fallback).
+# Protocol versions negotiated on the legacy `initialize` channel. The first
+# entry is the default returned when a client requests an unknown version
+# (spec-compliant fallback).
 LEGACY_PROTOCOL_VERSIONS = ("2024-11-05",)
 
 # The modern era: a client sends its protocol version in every request's
@@ -279,8 +280,13 @@ class EtzahMCPServer:
         else:
             protocol_version = LEGACY_PROTOCOL_VERSIONS[0]
             if client_version:
+                requested_echo = (
+                    client_version[:128]
+                    if isinstance(client_version, str)
+                    else type(client_version).__name__
+                )
                 logger.info(
-                    f"Client requested protocolVersion={client_version!r}; "
+                    f"Client requested protocolVersion={requested_echo}; "
                     f"responding with supported version {protocol_version!r}"
                 )
 
@@ -337,9 +343,8 @@ class EtzahMCPServer:
         # The instructions name the same tools tools/list serves, from the same source.
         tool_names = sorted(t["name"] for t in self.tool_registry.get_mcp_tool_definitions())
         instructions = (
-            f"Multi-model AI collaboration: {', '.join(tool_names)}, and multi-turn "
-            "conversation tools. Every tool accepts an optional model override; "
-            "set_model changes the default. GLM models route via the Z.ai "
+            f"Tools: {', '.join(tool_names)}. Every tool accepts an optional model "
+            "override; set_model changes the default. GLM models route via the Z.ai "
             "coding plan; everything else via OpenRouter."
         )
 

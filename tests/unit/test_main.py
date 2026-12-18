@@ -486,6 +486,47 @@ SPACES_VALUE = value with spaces"""
         ]
         assert len(decrypt_lines) == 1
 
+    def test_initialize_unknown_version_log_is_bounded(self, monkeypatch, caplog):
+        """An overlong requested version is logged truncated (128 chars), never in full."""
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        server = EtzahMCPServer()
+
+        with (
+            patch.object(server, "_initialize_model_manager"),
+            caplog.at_level(logging.DEBUG),
+        ):
+            response = server.handle_initialize(1, {"protocolVersion": "x" * 200})
+
+        assert response["result"]["protocolVersion"] == "2024-11-05"
+        request_lines = [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelname == "INFO" and "Client requested protocolVersion" in r.getMessage()
+        ]
+        assert len(request_lines) == 1
+        assert "x" * 128 in request_lines[0]
+        assert "x" * 200 not in request_lines[0]
+
+    def test_initialize_nonstring_version_log_names_the_type(self, monkeypatch, caplog):
+        """A non-string requested version is logged as its type name, not its repr."""
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        server = EtzahMCPServer()
+
+        with (
+            patch.object(server, "_initialize_model_manager"),
+            caplog.at_level(logging.DEBUG),
+        ):
+            response = server.handle_initialize(1, {"protocolVersion": 123})
+
+        assert response["result"]["protocolVersion"] == "2024-11-05"
+        request_lines = [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelname == "INFO" and "Client requested protocolVersion" in r.getMessage()
+        ]
+        assert len(request_lines) == 1
+        assert "int" in request_lines[0]
+
     def test_credentials_beat_dotenv_key_on_first_tool_call(self, monkeypatch):
         """End to end: initialize defers, the first tool call decrypts, credential wins."""
         monkeypatch.setattr(EtzahMCPServer, "_load_env_file", lambda _self: None)

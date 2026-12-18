@@ -5,6 +5,7 @@ Tests for the main MCP server implementation.
 import json
 import logging
 import os
+import sys
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -1077,11 +1078,24 @@ class TestMainFunction:
                         with patch("etzah.main.os.fdopen") as mock_fdopen:
                             # Mock fdopen to return mock file objects
                             mock_fdopen.return_value = MagicMock()
+                            fds = [
+                                stream.fileno() for stream in (sys.stdin, sys.stdout, sys.stderr)
+                            ]
 
                             server.run()
 
         # Verify JSON-RPC server was run
         mock_run.assert_called_once()
+
+        # stdin is re-wrapped for reading, stdout and stderr for writing, all as UTF-8
+        # (stdin also tolerates bytes that are not UTF-8)
+        assert [(call.args[0], call.args[1]) for call in mock_fdopen.call_args_list] == [
+            (fds[0], "r"),
+            (fds[1], "w"),
+            (fds[2], "w"),
+        ]
+        assert [call.kwargs["encoding"] for call in mock_fdopen.call_args_list] == ["utf-8"] * 3
+        assert mock_fdopen.call_args_list[0].kwargs["errors"] == "replace"
 
     @patch("etzah.main.sys.exit")
     @patch("etzah.main.os.path.expanduser")

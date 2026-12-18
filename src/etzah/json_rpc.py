@@ -17,6 +17,8 @@ ERROR_INVALID_REQUEST = -32600
 ERROR_METHOD_NOT_FOUND = -32601
 ERROR_INVALID_PARAMS = -32602
 ERROR_INTERNAL = -32603
+# Outside the JSON-RPC reserved range: MCP's UnsupportedProtocolVersionError
+ERROR_UNSUPPORTED_PROTOCOL_VERSION = -32022
 
 
 class JsonRpcRequest:
@@ -234,12 +236,12 @@ def create_tool(name: str, description: str, input_schema: dict) -> dict:
     return {"name": name, "description": description, "inputSchema": input_schema}
 
 
-def create_error_response(request_id: Any, code: int, message: str) -> dict:
-    """Create an error response."""
+def create_error_response(request_id: Any, code: int, message: str, data: Any = None) -> dict:
+    """Create an error response. ``data`` carries structured details when set."""
     return {
         "jsonrpc": JSONRPC_VERSION,
         "id": request_id,
-        "error": {"code": code, "message": message},
+        "error": JsonRpcError(code, message, data).to_dict(),
     }
 
 

@@ -16,7 +16,12 @@ from .core.observability import log_tool_call
 from .core.orchestrator import ConversationOrchestrator
 from .core.registry import ToolRegistry
 from .credentials import load_credentials
-from .json_rpc import JsonRpcServer, create_result_response
+from .json_rpc import (
+    ERROR_INVALID_PARAMS,
+    JsonRpcServer,
+    create_error_response,
+    create_result_response,
+)
 from .manager import ModelManager
 from .services.cache import ResponseCache
 from .tools.base import ProgressCallback, progress_reporter
@@ -304,8 +309,13 @@ class EtzahMCPServer:
     def handle_tool_call(self, request_id: Any, params: dict[str, Any]) -> dict[str, Any]:
         """Handle tool execution request.
 
-        Returns a result with ``isError: true`` on any failure, per MCP spec.
-        Without that flag, clients treat failed tool runs as successful.
+        Protocol failures return a JSON-RPC error (-32602): a missing,
+        non-string or unknown tool name never reaches the orchestrator.
+        Controlled tool failures — no orchestrator to run the tool, or a tool
+        that reports its own failure — return a result with ``isError: true``
+        per MCP spec; without that flag, clients treat failed tool runs as
+        successful. An unhandled crash propagates to the JSON-RPC layer,
+        which maps it to a -32603 internal error.
         """
         started = time.monotonic()
         tool_name = params.get("name", "")
@@ -322,7 +332,7 @@ class EtzahMCPServer:
                 result="error",
                 error_type="MissingToolName",
             )
-            return _tool_error(request_id, "Tool name is required")
+            return create_error_response(request_id, ERROR_INVALID_PARAMS, "Tool name is required")
 
         if not isinstance(tool_name, str):
             log_tool_call(
@@ -333,7 +343,22 @@ class EtzahMCPServer:
                 result="error",
                 error_type="InvalidParameter",
             )
-            return _tool_error(request_id, "Tool name must be a string")
+            return create_error_response(
+                request_id, ERROR_INVALID_PARAMS, "Tool name must be a string"
+            )
+
+        if self.tool_registry.get_tool(tool_name) is None:
+            log_tool_call(
+                tool=tool_name,
+                model=None,
+                route="none",
+                duration_ms=(time.monotonic() - started) * 1000,
+                result="error",
+                error_type="UnknownTool",
+            )
+            return create_error_response(
+                request_id, ERROR_INVALID_PARAMS, f"Unknown tool: {tool_name}"
+            )
 
         if not self.orchestrator and (
             self._last_key_retry is None
@@ -393,10 +418,9 @@ class EtzahMCPServer:
                         tool_name=tool_name, parameters=arguments, request_id=request_id
                     )
                 )
-        except Exception as e:
-            logger.error(f"Error executing tool {tool_name}: {e}", exc_info=True)
-            return _tool_error(request_id, f"Error executing tool: {e}")
         finally:
+            # An unhandled crash is a protocol failure: it propagates to the
+            # JSON-RPC layer, which maps it to a -32603 internal error.
             loop.close()
 
         if output.success:
@@ -423,9 +447,12 @@ class EtzahMCPServer:
         """Run the MCP server."""
         logger.info(f"Starting Etzah MCP Server v{__version__} (Modular)")
 
-        # Configure unbuffered output for proper MCP communication
-        sys.stdout = os.fdopen(sys.stdout.fileno(), "w", 1)
-        sys.stderr = os.fdopen(sys.stderr.fileno(), "w", 1)
+        # Configure unbuffered, explicitly UTF-8 output for proper MCP
+        # communication; a non-ASCII request under a C/POSIX locale must not
+        # garble on decode, so the reading side is pinned too.
+        sys.stdin = os.fdopen(sys.stdin.fileno(), "r", encoding="utf-8")
+        sys.stdout = os.fdopen(sys.stdout.fileno(), "w", 1, encoding="utf-8")
+        sys.stderr = os.fdopen(sys.stderr.fileno(), "w", 1, encoding="utf-8")
 
         # Run the JSON-RPC server
         self.server.run()

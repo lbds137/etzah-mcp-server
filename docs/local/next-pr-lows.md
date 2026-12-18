@@ -18,3 +18,11 @@
   as `'int'`, indistinguishable from a client sending the string `"int"`.
   Diagnostics-only, ambiguous before #118 too. Next same-area PR: render
   non-strings as `<int>` in `_bounded_echo` or at the log site.
+
+- From PR #120 review (area: backlog config): `backlog/config.yml`'s
+  `labels:` list is missing five labels already in use — `security`,
+  `mcp`, `standards`, `review-lows`, `models` (grep-checked against the
+  task files 2026-12-17). The list isn't enforced, but the board/TUI
+  label filters offer only configured labels, so TASK-15's security
+  filter (one of its promote-when triggers) works only via grep today.
+  Next PR touching the backlog store: add the five to `labels:`.

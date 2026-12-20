@@ -2,7 +2,8 @@
 # touches backlog/ alone may go straight to main once backlog-lint passes. backlog-lint and
 # the pre-push check that enforces it come from the Seyag plugin, not from this repo.
 # mode = "report" is for change-class's own classifier; the direct-push refusal does not depend
-# on it. bypass_rules names what the lane needs; GitHub's admin bypass is wider (see CLAUDE.md).
+# on it. bypass_rules names what the lane needs; GitHub's admin bypass also skips the status
+# checks (see CLAUDE.md). The history rules sit in a second ruleset that has no bypass.
 version = 1
 mode = "report"
 

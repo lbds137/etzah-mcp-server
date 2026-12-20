@@ -1,6 +1,8 @@
 # Change-class policy per seyag:change-lanes. Only the ledger lane is declared: a push that
 # touches backlog/ alone may go straight to main once backlog-lint passes. backlog-lint and
 # the pre-push check that enforces it come from the Seyag plugin, not from this repo.
+# mode = "report" is for change-class's own classifier; the direct-push refusal does not depend
+# on it. bypass_rules names what the lane needs; GitHub's admin bypass is wider (see CLAUDE.md).
 version = 1
 mode = "report"
 

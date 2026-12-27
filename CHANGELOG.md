@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `[Model: ...]` line under an answer shows the tokens the call used when the provider reports them (`· tokens 1,234 in / 567 out`), and the `tool_call` log line carries `tokens_in` / `tokens_out` (per call inside `calls` for multi-call tools). The README has a Cost section; it advises a credit limit on the OpenRouter key.
 - `tool-calls.log`, beside the main log: the `tool_call` lines alone, appended and never rotated, so the record of routes and fallbacks is not pushed out by start-up lines and rotations. It grows until you trim it.
 - `list_models` prints each model's price per 1M tokens (`$3 in / $15 out per 1M tokens`) where OpenRouter publishes one.
+- The README says what is sent where: the three routes, that default OpenRouter calls carry no provider preferences, what `private_only` changes, and the app attribution headers.
 
 ### Changed
 - Gemini is Gemini 4 only: the registry, the private debate panel, the bare and `~google/gemini-*-latest` alias mapping, and the agy defaults now use `google/gemini-4-carbon` / `-neon` / `-hydrogen`; unsuffixed agy Gemini 4 IDs get `-high`, and `gemini-3.8-flash` is no longer agy-native.
@@ -27,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `start_conversation` prints the `[Model: ...]` line under the first reply, like `continue_conversation` does: the route, a paid fallback and its reason are no longer hidden for the first message.
 - A reply that could not be saved says so in its `[Model: ...]` line (`reply not saved: ...`), and `end_conversation` says when the removal could not be written to the store.
 - The log folder is created with mode `0700` and the log files with `0600`, also after a rotation; a folder and a current log that an older version left world-readable are closed at the next start (rotated backups keep their mode inside the closed folder). The per-tool and per-handler registration lines moved from INFO to DEBUG: about 23 fewer lines per server start.
+- The OpenRouter and Z.ai clients no longer send what the OpenAI SDK picks up from `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID`, `OPENAI_CUSTOM_HEADERS` and `OPENAI_ADMIN_KEY`. Those variables are meant for api.openai.com; before, an organization or project ID and any custom headers set in the environment went to both hosts with every request.
 - Corrected descriptions: `debug` keeps no history of its own (it reads the last turns of a conversation passed as `session_id` and adds nothing to it); a conversation's `system_prompt` travels as `System: ...` text at the top of the prompt, not as a system-role message; `ETZAH_CREDENTIALS_DIR` does work from the launcher's `.env` (the README said it did not); `list_models` filters by provider, capability or free tier, not by price.
 
 ### Removed

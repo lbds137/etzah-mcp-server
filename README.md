@@ -106,6 +106,47 @@ log line carries the same counts as `tokens_in` and `tokens_out`.
 `list_models` prints each model's price per 1M tokens where OpenRouter
 publishes one.
 
+### What is sent where
+
+A tool call sends its whole prompt to a model outside your machine: the
+question, any code or error text you passed, and for a conversation the system
+prompt and every earlier turn. Etzah adds nothing of its own (no file contents,
+no environment, no key other than the route's own). The `[Model: ...]` line
+under each answer names the route that was used.
+
+| Route | Used for | Goes to |
+|-------|----------|---------|
+| OpenRouter | every model, unless a route below takes it | `openrouter.ai`, which forwards the prompt to a provider that hosts the model |
+| Z.ai plan | GLM models, when `ZAI_CODING_API_KEY` is set | `api.z.ai` |
+| Local CLIs | Gemini with `ETZAH_AGY_CLI=1`, Claude with `ETZAH_CLAUDE_CLI=1` | the `agy` or `claude` program on your machine, which sends it to Google or Anthropic under your own login |
+
+What to know about the OpenRouter route:
+
+- **No provider preferences by default.** OpenRouter picks the host, and Etzah
+  does not ask for `data_collection: deny`. Which hosts may see your prompts,
+  and whether they may keep or train on them, is decided by the privacy
+  settings of your OpenRouter account. The answer names the model, not the
+  host that served it.
+- **`private_only: true`** changes that for one call. Every tool that calls a
+  model accepts it. The call is then limited to the local CLIs and to an
+  allowlist on OpenRouter (Anthropic, OpenAI's non-open-weight models, Gemini
+  on Vertex, Mistral, and the GLM models Mistral hosts), pinned to that one
+  host with `allow_fallbacks: false` and `data_collection: deny`. Any other
+  model is refused before anything is sent, and the Z.ai plan is not used. A
+  conversation that was ever private stays private.
+- **App attribution.** Every request carries `HTTP-Referer:
+  https://github.com/lbds137/etzah-mcp` and `X-Title: etzah-mcp`, which is how
+  OpenRouter attributes traffic to an app. They say which program made the
+  call, not who you are.
+- **Nothing from `OPENAI_*` variables.** The OpenAI SDK that Etzah uses would
+  send `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID` and `OPENAI_CUSTOM_HEADERS` as
+  headers to whatever host it talks to. Etzah builds its clients without them.
+
+Conversations are also written to disk on your machine (see Conversations).
+The log's `tool_call` line records the tool, model, route, duration and token
+counts of each call, not the prompt or the answer; an error line carries the
+error text the provider returned.
+
 ### 4. Register with Claude
 
 ```bash

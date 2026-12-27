@@ -706,3 +706,57 @@ class TestOpenRouterProviderGetModelInfo:
         info = provider.get_model_info("nonexistent/model")
 
         assert info is None
+
+
+OPENAI_ENV = {
+    "OPENAI_ORG_ID": "org-from-env",
+    "OPENAI_PROJECT_ID": "proj-from-env",
+    "OPENAI_CUSTOM_HEADERS": "X-From-Env: yes",
+    "OPENAI_ADMIN_KEY": "admin-from-env",
+}
+
+
+def _headers_set_on(client) -> dict[str, str]:
+    """The headers the SDK client adds to every request, read off the client.
+
+    Nothing is sent. The SDK lists a header it will leave out with an Omit value.
+    """
+    return {
+        name.lower(): value
+        for name, value in client.default_headers.items()
+        if not isinstance(value, openai.Omit)
+    }
+
+
+def test_client_carries_nothing_taken_from_openai_variables(monkeypatch):
+    """The real SDK client: no header, organization or second key from OPENAI_* variables.
+
+    Passing organization=None and project=None alone leaves all of them in
+    (the SDK reads the environment for an argument that is None).
+    """
+    import os
+
+    for name, value in OPENAI_ENV.items():
+        monkeypatch.setenv(name, value)
+
+    client = OpenRouterProvider(api_key="test-key").client
+    sent = _headers_set_on(client)
+
+    assert "openai-organization" not in sent
+    assert "openai-project" not in sent
+    assert "x-from-env" not in sent
+    assert not [value for value in sent.values() if "from-env" in value]
+    assert client.organization is None
+    assert client.project is None
+    assert getattr(client, "admin_api_key", None) is None
+    assert client.api_key == "test-key"
+    # The variables are the user's: they are back once the client is built
+    assert {name: os.environ.get(name) for name in OPENAI_ENV} == OPENAI_ENV
+
+
+def test_app_attribution_headers_are_kept():
+    """OpenRouter attributes traffic to the app by these two headers."""
+    sent = _headers_set_on(OpenRouterProvider(api_key="test-key").client)
+
+    assert sent["x-title"] == "etzah-mcp"
+    assert sent["http-referer"] == "https://github.com/lbds137/etzah-mcp"

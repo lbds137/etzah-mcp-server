@@ -136,78 +136,53 @@ class EtzahMCPServer:
         load_credentials(directory, overrides=self._env_file_vars)
 
     def _load_env_file(self) -> None:
-        """Load .env file from multiple possible locations."""
+        """Load the .env file beside the launcher, and no other.
+
+        The server starts in whatever project the client is working in. A .env
+        found there (or above the package folder) belongs to someone else, and
+        it could set the default model, the sessions file or a quota command
+        that the server runs.
+        """
         if not hasattr(self, "_env_file_vars"):
             # Bare instances built with object.__new__ in tests skip __init__
             self._env_file_vars = set()
 
-        # Try multiple locations for .env file
-        # 1. Directory of the main entry point (works with launcher.py)
-        main_dir = self._launcher_dir()
-        # 2. Parent directory of main (in case we're in a subdirectory)
-        parent_dir = os.path.dirname(main_dir)
-        # 3. Current working directory
-        cwd = os.getcwd()
-        # 4. Script directory (where this file is)
-        script_dir = os.path.dirname(os.path.abspath(__file__))
+        env_path = os.path.join(self._launcher_dir(), ".env")
+        if not os.path.exists(env_path):
+            logger.info(f"No .env file at {env_path}")
+            return
 
-        env_locations = [
-            os.path.join(main_dir, ".env"),
-            os.path.join(parent_dir, ".env"),
-            os.path.join(cwd, ".env"),
-            os.path.join(script_dir, ".env"),
-        ]
-
-        # If python-dotenv is available, try to use it first
+        before = set(os.environ)
         if HAS_DOTENV:
-            env_loaded = False
-            for env_path in env_locations:
-                if os.path.exists(env_path):
-                    logger.info(f"Loading .env from {env_path}")
-                    before = set(os.environ)
-                    load_dotenv(env_path)
-                    self._env_file_vars.update(set(os.environ) - before)
-                    env_loaded = True
-                    break
-
-            if not env_loaded:
-                # Try current directory as last fallback
-                logger.info("No .env file found in expected locations, trying current directory")
-                before = set(os.environ)
-                load_dotenv()
-                self._env_file_vars.update(set(os.environ) - before)
+            logger.info(f"Loading .env from {env_path}")
+            load_dotenv(env_path)
         else:
             # Manual .env loading if python-dotenv is not available
-            for env_path in env_locations:
-                if os.path.exists(env_path):
-                    logger.info(f"Loading .env from {env_path} (manual mode)")
-                    try:
-                        before = set(os.environ)
-                        with open(env_path) as f:
-                            for line in f:
-                                line = line.strip()
-                                if line and not line.startswith("#") and "=" in line:
-                                    key, value = line.split("=", 1)
-                                    # Strip whitespace from key and value
-                                    key = key.strip()
-                                    value = value.strip()
-                                    # Remove quotes if present
-                                    if (value.startswith('"') and value.endswith('"')) or (
-                                        value.startswith("'") and value.endswith("'")
-                                    ):
-                                        value = value[1:-1]
-                                    # Like load_dotenv: don't override a variable
-                                    # that is already set (e.g. by a credential)
-                                    os.environ.setdefault(key, value)
-                                    if key == "OPENROUTER_API_KEY":
-                                        logger.info(
-                                            f"Set OPENROUTER_API_KEY from .env file "
-                                            f"(length: {len(value)})"
-                                        )
-                        self._env_file_vars.update(set(os.environ) - before)
-                        break
-                    except Exception as e:
-                        logger.error(f"Failed to load .env file: {e}")
+            logger.info(f"Loading .env from {env_path} (manual mode)")
+            try:
+                with open(env_path) as f:
+                    for line in f:
+                        line = line.strip()
+                        if line and not line.startswith("#") and "=" in line:
+                            key, value = line.split("=", 1)
+                            # Strip whitespace from key and value
+                            key = key.strip()
+                            value = value.strip()
+                            # Remove quotes if present
+                            if (value.startswith('"') and value.endswith('"')) or (
+                                value.startswith("'") and value.endswith("'")
+                            ):
+                                value = value[1:-1]
+                            # Like load_dotenv: don't override a variable
+                            # that is already set (e.g. by a credential)
+                            os.environ.setdefault(key, value)
+                            if key == "OPENROUTER_API_KEY":
+                                logger.info(
+                                    f"Set OPENROUTER_API_KEY from .env file (length: {len(value)})"
+                                )
+            except Exception as e:
+                logger.error(f"Failed to load .env file: {e}")
+        self._env_file_vars.update(set(os.environ) - before)
 
     def _initialize_model_manager(self) -> bool:
         """Initialize the model manager with API key."""

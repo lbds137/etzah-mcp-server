@@ -21,7 +21,12 @@ from .providers import (
     private_openrouter_extra_body,
     private_openrouter_providers,
 )
-from .providers.base import AuthenticationError, ModelNotFoundError, RateLimitError
+from .providers.base import (
+    AuthenticationError,
+    ModelNotFoundError,
+    ProviderTimeoutError,
+    RateLimitError,
+)
 from .providers.cli_sub import AGY_EFFORT_SUFFIXES
 
 logger = logging.getLogger(__name__)
@@ -50,14 +55,33 @@ def _cli_fallback_reason(err: LLMProviderError) -> str:
 CUT_OFF_NOTE = "cut off at the output limit, the answer is incomplete"
 
 
+def _token_counts(response: LLMResponse) -> tuple[int | None, int | None]:
+    """Prompt and completion tokens the provider reported, None where it didn't."""
+    usage = response.usage if isinstance(response.usage, dict) else {}
+    counts = (usage.get("prompt_tokens"), usage.get("completion_tokens"))
+    tokens_in, tokens_out = (
+        count if isinstance(count, int) and not isinstance(count, bool) else None
+        for count in counts
+    )
+    return tokens_in, tokens_out
+
+
 def _reply_fields(response: LLMResponse) -> dict[str, Any]:
     """LLMCallRecord fields read off a served reply."""
-    return {"truncated": response.finish_reason == "length"}
+    tokens_in, tokens_out = _token_counts(response)
+    return {
+        "truncated": response.finish_reason == "length",
+        "tokens_in": tokens_in,
+        "tokens_out": tokens_out,
+    }
 
 
 def _label_notes(response: LLMResponse) -> str:
     """Notes about a served reply, appended to the label every tool prints."""
     notes = ""
+    tokens_in, tokens_out = _token_counts(response)
+    if tokens_in is not None and tokens_out is not None:
+        notes += f" · tokens {tokens_in:,} in / {tokens_out:,} out"
     if response.finish_reason == "length":
         notes += f" · {CUT_OFF_NOTE}"
     return notes
@@ -655,10 +679,29 @@ class ModelManager:
         started: float,
         **kwargs: Any,
     ) -> tuple[LLMResponse, str]:
-        """Try the Z.ai plan once, then fall back to OpenRouter once."""
+        """Try the Z.ai plan once, then fall back to OpenRouter once unless it timed out."""
         self.zai_calls += 1
         try:
             response = zai.generate(prompt, model=zai_model, **kwargs)
+        except ProviderTimeoutError as timeout_error:
+            # Never send a timed-out call on to OpenRouter: it bills per token,
+            # and the wait would double (the CLI routes do the same)
+            record_llm_call(
+                LLMCallRecord(
+                    model=zai_model,
+                    route="zai-plan",
+                    duration_ms=_elapsed_ms(started),
+                    result="error",
+                    fallback=False,
+                    error_type=type(timeout_error).__name__,
+                )
+            )
+            raise ProviderTimeoutError(
+                f"Z.ai plan timed out ({timeout_error}); not retried on OpenRouter, "
+                "which bills per token. Ask again, or name another model.",
+                provider="zai-coding",
+                model=zai_model,
+            ) from timeout_error
         except LLMProviderError as zai_error:
             logger.warning(f"Z.ai plan failed for {zai_model}, retrying on OpenRouter: {zai_error}")
             self.zai_fallbacks += 1

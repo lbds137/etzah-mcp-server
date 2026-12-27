@@ -11,8 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Structured single-line observability logging: every MCP tool call emits one `tool_call {...}` JSON line on `etzah.core.observability` with `tool`, resolved `model`, `route` (`zai-plan`, `agy-cli`, `claude-cli`, `openrouter`, `->openrouter` / `->privacy-gate` fallbacks, `zai-unavailable->openrouter`, `cache`, gates, `none`, or `multiple` with per-call `calls` for multi-call tools like `debate`), `duration_ms`, and `result` (never logging prompts, responses, or keys).
 - Conversation sessions persist across reconnects and server restarts in `~/.claude-mcp-servers/etzah/sessions.json` (atomic `0600` writes with multi-process file locking; configurable via `ETZAH_SESSIONS_FILE`, set empty to disable; corrupt/unsupported files are backed up before the first overwrite).
 
+- The `[Model: ...]` line under an answer shows the tokens the call used when the provider reports them (`· tokens 1,234 in / 567 out`), and the `tool_call` log line carries `tokens_in` / `tokens_out` (per call inside `calls` for multi-call tools). The README has a Cost section; it advises a credit limit on the OpenRouter key.
+
 ### Changed
 - Gemini is Gemini 4 only: the registry, the private debate panel, the bare and `~google/gemini-*-latest` alias mapping, and the agy defaults now use `google/gemini-4-carbon` / `-neon` / `-hydrogen`; unsuffixed agy Gemini 4 IDs get `-high`, and `gemini-3.8-flash` is no longer agy-native.
+- **Behaviour change:** an empty reply from OpenRouter or Z.ai is an error (`empty reply from the model`) instead of an empty success. A reply cut off at the model's output limit is still returned, but its `[Model: ...]` line says `cut off at the output limit, the answer is incomplete`, the `tool_call` log line carries `"truncated":true`, and the result is not cached.
+- **Behaviour change:** a Z.ai plan call that times out is an error and is no longer retried on OpenRouter, which bills per token. Other plan failures (quota, busy, outage) still fall back, and the `[Model: ...]` line names the fallback and its reason.
+- **Behaviour change:** the OpenRouter client makes at most one retry, after a transient error (409, 429, 5xx, dropped connection), and never after a timeout. Before, the SDK default applied: two retries, timeouts included, so one call could wait three times `ETZAH_TIMEOUT` and be billed more than once.
 
 ### Removed
 - Removed the `council-keys` read-both fallback; both machines re-encrypted under `etzah-keys` on 2026-12-03.

@@ -6,7 +6,7 @@ import time
 from typing import Any
 
 import httpx
-from openai import OpenAI
+from openai import APIConnectionError, APITimeoutError, OpenAI
 
 from .base import (
     AuthenticationError,
@@ -15,6 +15,7 @@ from .base import (
     LLMResponse,
     ModelInfo,
     ModelNotFoundError,
+    ProviderTimeoutError,
     RateLimitError,
 )
 
@@ -23,6 +24,10 @@ logger = logging.getLogger(__name__)
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 FAILED_FETCH_RETRY_SECONDS = 300.0
+# One retry, after a short pause, for a transient error that is not a timeout.
+# The SDK's own retries are off: they would also resend a timed-out call.
+OPENROUTER_RETRIES = 1
+OPENROUTER_RETRY_DELAY_SECONDS = 1.0
 
 
 class OpenRouterProvider(LLMProvider):
@@ -76,6 +81,7 @@ class OpenRouterProvider(LLMProvider):
                 base_url=OPENROUTER_BASE_URL,
                 api_key=self.api_key,
                 timeout=self.timeout,
+                max_retries=0,
                 default_headers={
                     "HTTP-Referer": f"https://github.com/lbds137/{self.app_name}",
                     "X-Title": self.app_name,
@@ -110,8 +116,8 @@ class OpenRouterProvider(LLMProvider):
         logger.info(f"Generating with OpenRouter model: {model_id}")
 
         try:
-            response = self.client.chat.completions.create(
-                model=model_id,
+            response = self._create(
+                model_id,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=temperature,
                 max_tokens=max_tokens,
@@ -151,8 +157,41 @@ class OpenRouterProvider(LLMProvider):
                 finish_reason=finish_reason,
             )
 
+        except LLMProviderError:
+            raise
         except Exception as e:
             raise self._classify_error(e, model_id) from e
+
+    def _create(self, model_id: str, **request: Any) -> Any:
+        """Send one chat request, trying once more after a transient error.
+
+        A timeout is never retried: the first attempt may already have run,
+        and been billed, upstream.
+        """
+        attempt = 0
+        while True:
+            try:
+                return self.client.chat.completions.create(model=model_id, **request)
+            except LLMProviderError:
+                # Our own error (no key configured): nothing was sent
+                raise
+            except Exception as e:
+                error = self._classify_error(e, model_id)
+                if attempt >= OPENROUTER_RETRIES or not self._is_transient(e, error):
+                    raise error from e
+            attempt += 1
+            logger.warning(f"OpenRouter call failed, retrying once: {error}")
+            time.sleep(OPENROUTER_RETRY_DELAY_SECONDS)
+
+    @staticmethod
+    def _is_transient(error: Exception, classified: LLMProviderError) -> bool:
+        """Whether a second attempt may succeed: 409, 429, 5xx or a dropped connection."""
+        if isinstance(classified, ProviderTimeoutError):
+            return False
+        status = getattr(error, "status_code", None)
+        if isinstance(status, int):
+            return status in (409, 429) or status >= 500
+        return isinstance(error, APIConnectionError)
 
     def _classify_error(self, error: Exception, model_id: str) -> LLMProviderError:
         """Map an API error to a provider error, by HTTP status when there is one."""
@@ -169,12 +208,9 @@ class OpenRouterProvider(LLMProvider):
             return AuthenticationError(error_msg, provider=self.name, model=model_id)
         if status == 404:
             return ModelNotFoundError(error_msg, provider=self.name, model=model_id)
-        return LLMProviderError(
-            error_msg,
-            provider=self.name,
-            model=model_id,
-            is_retryable="timeout" in lowered or "timed out" in lowered,
-        )
+        if isinstance(error, APITimeoutError) or "timeout" in lowered or "timed out" in lowered:
+            return ProviderTimeoutError(error_msg, provider=self.name, model=model_id)
+        return LLMProviderError(error_msg, provider=self.name, model=model_id)
 
     def list_models(self, force_refresh: bool = False) -> list[ModelInfo]:
         """List available models from OpenRouter, refreshed once per cache TTL.

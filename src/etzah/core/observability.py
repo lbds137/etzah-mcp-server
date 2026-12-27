@@ -46,6 +46,9 @@ class LLMCallRecord:
     error_type: str | None = None
     # The reply stopped at the model's output limit: incomplete, never cached
     truncated: bool = False
+    # Tokens the provider reported for this call; None when it reported none
+    tokens_in: int | None = None
+    tokens_out: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the record to a compact JSON-ready dict."""
@@ -63,6 +66,10 @@ class LLMCallRecord:
             data["error_type"] = self.error_type
         if self.truncated:
             data["truncated"] = True
+        if self.tokens_in is not None:
+            data["tokens_in"] = self.tokens_in
+        if self.tokens_out is not None:
+            data["tokens_out"] = self.tokens_out
         return data
 
 
@@ -103,6 +110,16 @@ def record_llm_call(entry: LLMCallRecord) -> None:
     trace = _current_trace.get()
     if trace is not None:
         trace.record(entry)
+
+
+def total_tokens(records: list[LLMCallRecord]) -> tuple[int | None, int | None]:
+    """Tokens in and out summed over a tool call's LLM calls; None where none were reported."""
+    reported_in = [r.tokens_in for r in records if r.tokens_in is not None]
+    reported_out = [r.tokens_out for r in records if r.tokens_out is not None]
+    return (
+        sum(reported_in) if reported_in else None,
+        sum(reported_out) if reported_out else None,
+    )
 
 
 def summarize_trace(
@@ -150,6 +167,8 @@ def log_tool_call(
     error_type: str | None = None,
     calls: list[dict[str, Any]] | None = None,
     truncated: bool = False,
+    tokens_in: int | None = None,
+    tokens_out: int | None = None,
 ) -> dict[str, Any]:
     """Emit one structured single-line JSON log record for an MCP tool call."""
     payload: dict[str, Any] = {
@@ -167,6 +186,10 @@ def log_tool_call(
         payload["error_type"] = error_type
     if truncated:
         payload["truncated"] = True
+    if tokens_in is not None:
+        payload["tokens_in"] = tokens_in
+    if tokens_out is not None:
+        payload["tokens_out"] = tokens_out
     if calls is not None:
         payload["calls"] = calls
 

@@ -171,6 +171,43 @@ class TestConversationOrchestrator:
         assert [entry.get("truncated") for entry in logged] == [True, True]
 
     @pytest.mark.asyncio
+    async def test_tool_call_log_line_totals_the_tokens(self, setup_orchestrator, caplog):
+        """Test the log line says what the tool call used, summed over its model calls."""
+        caplog.set_level(logging.INFO, logger="etzah.core.observability")
+        orchestrator, registry, _, _ = setup_orchestrator
+
+        class TwoCallTool(MockTestTool):
+            async def execute(self, parameters: dict[str, Any]) -> ToolOutput:
+                for tokens_in, tokens_out in ((100, 20), (30, None), (None, 4)):
+                    record_llm_call(
+                        LLMCallRecord(
+                            model="openai/gpt-6-sol",
+                            route="openrouter",
+                            duration_ms=1.0,
+                            result="ok",
+                            tokens_in=tokens_in,
+                            tokens_out=tokens_out,
+                        )
+                    )
+                return ToolOutput(success=True, result="done")
+
+        registry._tools["two_call_tool"] = TwoCallTool("two_call_tool")
+
+        await orchestrator.execute_tool("two_call_tool", {})
+        await orchestrator.execute_tool("test_tool", {})
+
+        logged = [
+            json.loads(rec.getMessage()[len("tool_call ") :])
+            for rec in caplog.records
+            if rec.getMessage().startswith("tool_call ")
+        ]
+        assert (logged[0]["tokens_in"], logged[0]["tokens_out"]) == (130, 24)
+        assert logged[0]["calls"][0]["tokens_in"] == 100
+        assert "tokens_out" not in logged[0]["calls"][1]
+        # A tool call that reached no model reports no tokens at all
+        assert "tokens_in" not in logged[1] and "tokens_out" not in logged[1]
+
+    @pytest.mark.asyncio
     async def test_tools_that_do_not_opt_in_are_never_cached(self, setup_orchestrator):
         """Test a state-changing tool runs on every call, even with the same input."""
         orchestrator, registry, _, cache = setup_orchestrator

@@ -69,6 +69,33 @@ With a Z.ai key set, requests for GLM models the plan carries (`~z-ai/glm-latest
 `z-ai/glm-5.3`, or a bare `glm-5.3`) go to the plan. The output names the route,
 for example `[Model: z-ai/glm-5.3 · Z.ai plan]`. If the plan fails (quota, busy,
 outage), etzah retries once through OpenRouter and says so in the same place.
+A plan call that times out is the exception: it is reported as an error and is
+not sent on to OpenRouter.
+
+### Cost
+
+Etzah has no spending limit of its own. Every call that reaches OpenRouter is
+billed per token to your key, so **set a credit limit on the key** in your
+OpenRouter account: that limit is the only hard stop.
+
+What one tool call can cost:
+
+- Most tools make one model call. `debate` makes up to nine.
+- A call that fails with a transient error (rate limit, a 5xx, a dropped
+  connection) is tried once more. A call that times out is never sent again,
+  because the first attempt may already be billed.
+- A GLM call the Z.ai plan refuses (quota, busy, outage) falls back to
+  OpenRouter, which bills it. The `[Model: ...]` line names the fallback and
+  its reason.
+- Etzah sets no output limit (`max_tokens`), so a long answer costs what the
+  model writes.
+- A call in flight cannot be cancelled: it runs, and bills, to the end or to
+  `ETZAH_TIMEOUT` (default 10 minutes).
+
+The `[Model: ...]` line under each answer shows the tokens the call used when
+the provider reports them, for example
+`[Model: openai/gpt-6-sol · tokens 1,234 in / 567 out]`, and the `tool_call`
+log line carries the same counts as `tokens_in` and `tokens_out`.
 
 ### 4. Register with Claude
 

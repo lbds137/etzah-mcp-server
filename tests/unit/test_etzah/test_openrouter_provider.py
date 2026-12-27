@@ -3,6 +3,7 @@
 from unittest.mock import Mock, patch
 
 import httpx
+import openai
 import pytest
 
 from etzah.providers.base import (
@@ -11,9 +12,14 @@ from etzah.providers.base import (
     LLMResponse,
     ModelInfo,
     ModelNotFoundError,
+    ProviderTimeoutError,
     RateLimitError,
 )
-from etzah.providers.openrouter import OPENROUTER_BASE_URL, OpenRouterProvider
+from etzah.providers.openrouter import (
+    OPENROUTER_BASE_URL,
+    OPENROUTER_RETRY_DELAY_SECONDS,
+    OpenRouterProvider,
+)
 
 
 class FakeAPIError(Exception):
@@ -22,6 +28,13 @@ class FakeAPIError(Exception):
     def __init__(self, message: str, status_code=None):
         super().__init__(message)
         self.status_code = status_code
+
+
+@pytest.fixture(autouse=True)
+def no_retry_delay():
+    """Keep the pause before a retry out of the test run."""
+    with patch("etzah.providers.openrouter.time.sleep") as sleep:
+        yield sleep
 
 
 class TestModelInfo:
@@ -385,6 +398,79 @@ class TestOpenRouterProviderGenerate:
 
         assert type(exc_info.value) is LLMProviderError
         assert exc_info.value.is_retryable is False
+
+    @patch("etzah.providers.openrouter.OpenAI")
+    def test_sdk_does_no_retries_of_its_own(self, mock_openai_class):
+        """Test the SDK's default of two retries, timeouts included, is switched off."""
+        _ = OpenRouterProvider(api_key="test-key").client
+
+        assert mock_openai_class.call_args[1]["max_retries"] == 0
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            FakeAPIError("Error code: 502 - bad gateway", 502),
+            FakeAPIError("Error code: 429 - rate limited", 429),
+            openai.APIConnectionError(request=Mock(headers={})),
+        ],
+    )
+    @patch("etzah.providers.openrouter.OpenAI")
+    def test_transient_error_is_retried_once(
+        self, mock_openai_class, mock_completion, no_retry_delay, error
+    ):
+        """Test one retry, after a pause, for an error that is not a timeout."""
+        create = mock_openai_class.return_value.chat.completions.create
+        create.side_effect = [error, mock_completion]
+
+        response = OpenRouterProvider(api_key="test-key").generate("Hello")
+
+        assert response.content == "Test response"
+        assert create.call_count == 2
+        no_retry_delay.assert_called_once_with(OPENROUTER_RETRY_DELAY_SECONDS)
+
+    @patch("etzah.providers.openrouter.OpenAI")
+    def test_a_second_transient_error_is_raised(self, mock_openai_class):
+        """Test the retry happens once, not until it works."""
+        create = mock_openai_class.return_value.chat.completions.create
+        create.side_effect = FakeAPIError("Error code: 503 - overloaded", 503)
+
+        with pytest.raises(LLMProviderError):
+            OpenRouterProvider(api_key="test-key").generate("Hello")
+
+        assert create.call_count == 2
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            openai.APITimeoutError(request=Mock(headers={})),
+            FakeAPIError("Request timed out."),
+            FakeAPIError("Error code: 504 - upstream timed out", 504),
+        ],
+    )
+    @patch("etzah.providers.openrouter.OpenAI")
+    def test_timeout_is_never_retried(self, mock_openai_class, no_retry_delay, error):
+        """Test a timed-out call, which may already be billed, is not sent again."""
+        create = mock_openai_class.return_value.chat.completions.create
+        create.side_effect = error
+
+        with pytest.raises(ProviderTimeoutError) as exc_info:
+            OpenRouterProvider(api_key="test-key").generate("Hello")
+
+        assert create.call_count == 1
+        assert exc_info.value.is_retryable is True
+        no_retry_delay.assert_not_called()
+
+    @pytest.mark.parametrize("status", [400, 401, 403, 404])
+    @patch("etzah.providers.openrouter.OpenAI")
+    def test_request_errors_are_not_retried(self, mock_openai_class, status):
+        """Test an error a second attempt cannot fix is raised at once."""
+        create = mock_openai_class.return_value.chat.completions.create
+        create.side_effect = FakeAPIError(f"Error code: {status}", status)
+
+        with pytest.raises(LLMProviderError):
+            OpenRouterProvider(api_key="test-key").generate("Hello")
+
+        assert create.call_count == 1
 
     @pytest.mark.parametrize("content", [None, "", "  \n\t "])
     @patch("etzah.providers.openrouter.OpenAI")

@@ -3,12 +3,14 @@
 from unittest.mock import Mock, patch
 
 import httpx
+import openai
 import pytest
 
 from etzah.providers.base import (
     AuthenticationError,
     LLMProviderError,
     ModelNotFoundError,
+    ProviderTimeoutError,
     RateLimitError,
 )
 from etzah.providers.zai import ZAI_CODING_BASE_URL, ZaiCodingProvider
@@ -370,7 +372,7 @@ class TestGenerate:
         mock_openai.return_value.chat.completions.create.return_value = stream
         mock_monotonic.side_effect = [0.0, provider.timeout + 1]
 
-        with pytest.raises(LLMProviderError) as exc_info:
+        with pytest.raises(ProviderTimeoutError) as exc_info:
             provider.generate("Hello", model="glm-5.3")
 
         assert exc_info.value.is_retryable is True
@@ -441,14 +443,17 @@ class TestGenerate:
         if expected_message:
             assert str(exc_info.value) == expected_message
 
+    @pytest.mark.parametrize(
+        "error",
+        [FakeAPIError("Request timed out."), openai.APITimeoutError(request=Mock(headers={}))],
+    )
     @patch("etzah.providers.zai.OpenAI")
-    def test_sdk_timeout_is_retryable(self, mock_openai, provider):
-        """Test the SDK's "Request timed out." message counts as a timeout."""
-        mock_openai.return_value.chat.completions.create.side_effect = FakeAPIError(
-            "Request timed out."
-        )
+    def test_sdk_timeout_is_a_timeout_error(self, mock_openai, provider, error):
+        """Test the SDK's timeout is told apart from other failures, so the
+        manager can refuse the paid fallback."""
+        mock_openai.return_value.chat.completions.create.side_effect = error
 
-        with pytest.raises(LLMProviderError) as exc_info:
+        with pytest.raises(ProviderTimeoutError) as exc_info:
             provider.generate("Hello", model="glm-5.3")
 
         assert exc_info.value.is_retryable is True

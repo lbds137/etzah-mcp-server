@@ -213,3 +213,42 @@ class TestProgressReporting:
             await asyncio.gather(in_task())
             await asyncio.to_thread(report_progress, 2)
         assert [c.args[0] for c in callback.call_args_list] == [1, 2]
+
+
+class TestNoNetworkInTests:
+    """conftest's guard: the suite cannot reach a real host by accident."""
+
+    def test_a_connection_to_another_host_is_refused(self):
+        import socket
+
+        # 192.0.2.1 is reserved for documentation; with the guard nothing is sent at all
+        with pytest.raises(RuntimeError, match="tried to reach the network"):
+            socket.create_connection(("192.0.2.1", 9), timeout=0.2)
+
+    def test_a_name_lookup_is_refused(self):
+        import socket
+
+        with pytest.raises(RuntimeError, match="tried to reach the network"):
+            socket.getaddrinfo("provider.invalid", 443)  # a name that can never resolve
+
+    def test_an_sdk_request_is_refused(self):
+        """The SDK brings its own HTTP client; the guard sits below all of them."""
+        import openai
+
+        # A reserved address again: were the guard to miss, this goes nowhere
+        client = openai.OpenAI(api_key="test-key", base_url="http://192.0.2.1:9/v1")
+        client = client.with_options(max_retries=0, timeout=0.5)
+
+        with pytest.raises(RuntimeError, match="tried to reach the network"):
+            client.models.list()
+
+    def test_this_machine_stays_reachable(self):
+        import socket
+
+        server = socket.socket()
+        try:
+            server.bind(("127.0.0.1", 0))
+            server.listen(1)
+            socket.create_connection(server.getsockname(), timeout=2).close()
+        finally:
+            server.close()

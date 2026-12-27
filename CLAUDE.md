@@ -305,6 +305,7 @@ ETZAH_CLAUDE_CLI=1                                # Route explicit Anthropic mod
 - `tests/unit/test_etzah/` - Unit tests for new Etzah components
 - `tests/unit/` - Unit tests for shared components
 - `tests/integration/` - Integration tests
+- No test reaches the network: `tests/conftest.py` refuses name lookups and connections to anything but this machine, so a stub that misses fails with "a test tried to reach the network" instead of calling a provider. The OpenAI SDK brings its own HTTP client (`httpx2`), so patching `httpx.Client` does not intercept it; read headers off the client, or patch `OpenAI` itself.
 
 ## Debugging Tips
 

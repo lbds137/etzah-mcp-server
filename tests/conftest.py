@@ -55,3 +55,36 @@ def _isolate_session_storage(monkeypatch):
     conv_module._session_manager = None
     yield
     conv_module._session_manager = None
+
+
+_LOCAL_HOSTS = {None, "", "localhost", "127.0.0.1", "::1"}
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """A test whose stub misses must fail here, not call a real provider.
+
+    Name lookups and connections to anything but this machine raise.
+    """
+    import socket
+
+    real_connect = socket.socket.connect
+    real_getaddrinfo = socket.getaddrinfo
+
+    def refuse(target):
+        raise RuntimeError(f"a test tried to reach the network: {target!r}")
+
+    def connect(self, address, *args):
+        if isinstance(address, tuple) and address[0] not in _LOCAL_HOSTS:
+            refuse(address)
+        return real_connect(self, address, *args)
+
+    def getaddrinfo(host, *args, **kwargs):
+        if isinstance(host, bytes):
+            host = host.decode("ascii", "replace")
+        if host not in _LOCAL_HOSTS:
+            refuse(host)
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)

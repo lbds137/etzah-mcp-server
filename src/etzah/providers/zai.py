@@ -12,7 +12,7 @@ import time
 from typing import Any
 
 import httpx
-from openai import OpenAI
+from openai import APITimeoutError, OpenAI
 
 from .base import (
     AuthenticationError,
@@ -21,6 +21,7 @@ from .base import (
     LLMResponse,
     ModelInfo,
     ModelNotFoundError,
+    ProviderTimeoutError,
     RateLimitError,
 )
 
@@ -99,7 +100,8 @@ class ZaiCodingProvider(LLMProvider):
                     "Z.ai coding-plan key not configured. Set ZAI_CODING_API_KEY.",
                     provider=self.name,
                 )
-            # One attempt only: on failure the manager falls back to OpenRouter
+            # One attempt only: on failure the manager falls back to OpenRouter,
+            # except after a timeout
             self._client = OpenAI(
                 base_url=ZAI_CODING_BASE_URL,
                 api_key=self.api_key,
@@ -252,11 +254,10 @@ class ZaiCodingProvider(LLMProvider):
             ) as stream:
                 for chunk in stream:
                     if time.monotonic() - start > self.timeout:
-                        raise LLMProviderError(
+                        raise ProviderTimeoutError(
                             f"no complete reply within {self.timeout:.0f} s",
                             provider=self.name,
                             model=model,
-                            is_retryable=True,
                         )
                     if reply_id is None and chunk.id is not None:
                         reply_id = chunk.id
@@ -348,12 +349,9 @@ class ZaiCodingProvider(LLMProvider):
         if code in ZAI_BUSY_CODES or status == 429:
             return RateLimitError(f"busy or rate limited{suffix}", self.name, model)
         lowered = raw.lower()
-        return LLMProviderError(
-            raw,
-            provider=self.name,
-            model=model,
-            is_retryable="timeout" in lowered or "timed out" in lowered,
-        )
+        if isinstance(error, APITimeoutError) or "timeout" in lowered or "timed out" in lowered:
+            return ProviderTimeoutError(raw, provider=self.name, model=model)
+        return LLMProviderError(raw, provider=self.name, model=model)
 
     def list_models(self) -> list[ModelInfo]:
         """List the plan's models."""

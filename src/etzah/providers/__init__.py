@@ -7,6 +7,7 @@ from .base import (
     LLMResponse,
     ModelInfo,
     ModelNotFoundError,
+    ProviderTimeoutError,
     RateLimitError,
 )
 from .cli_sub import (
@@ -30,6 +31,7 @@ __all__ = [
     "AuthenticationError",
     "RateLimitError",
     "ModelNotFoundError",
+    "ProviderTimeoutError",
     "AgyCliProvider",
     "ClaudeCliProvider",
     "CLITimeoutError",

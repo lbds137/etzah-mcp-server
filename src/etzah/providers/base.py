@@ -142,6 +142,17 @@ class RateLimitError(LLMProviderError):
         super().__init__(message, provider, model, is_retryable=True)
 
 
+class ProviderTimeoutError(LLMProviderError):
+    """Raised when a provider gave no complete reply in time.
+
+    The call may have run, and been billed, upstream: it is never retried
+    and never sent on to a paid fallback automatically.
+    """
+
+    def __init__(self, message: str, provider: str = "", model: str = ""):
+        super().__init__(message, provider, model, is_retryable=True)
+
+
 class AuthenticationError(LLMProviderError):
     """Raised when authentication fails."""
 

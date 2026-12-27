@@ -11,6 +11,7 @@ from etzah.providers.base import (
     LLMProviderError,
     LLMResponse,
     ModelInfo,
+    ProviderTimeoutError,
     RateLimitError,
 )
 from etzah.providers.cli_sub import CLITimeoutError
@@ -122,7 +123,7 @@ class TestModelManagerGenerateContent:
         content, model = manager.generate_content("Hello")
 
         assert content == "Test response"
-        assert model == "google/gemini-3-pro-preview"
+        assert model == "google/gemini-3-pro-preview · tokens 10 in / 20 out"
         assert manager.total_calls == 1
         assert manager.successful_calls == 1
         assert manager.failed_calls == 0
@@ -886,3 +887,93 @@ class TestModelManagerCutOffReplies:
             )
 
         assert model_used == f"z-ai/glm-5.3 · Z.ai plan · {self.CUT_OFF_NOTE}"
+
+
+class TestModelManagerTokenUsage:
+    """Tests for showing what a call used."""
+
+    @patch("etzah.manager.OpenRouterProvider")
+    def test_tokens_are_named_in_the_label_and_the_trace(self, provider_class):
+        """Test the label every tool prints says how many tokens the call used."""
+        provider_class.return_value.generate.return_value = LLMResponse(
+            content="Answer",
+            model="openai/gpt-6-sol",
+            usage={"prompt_tokens": 1234, "completion_tokens": 567, "total_tokens": 1801},
+            finish_reason="length",
+        )
+
+        with tool_call_trace() as trace:
+            _, model_used = ModelManager(api_key="or-key").generate_content("Hi")
+
+        assert model_used == (
+            "openai/gpt-6-sol · tokens 1,234 in / 567 out"
+            " · cut off at the output limit, the answer is incomplete"
+        )
+        assert [(r.tokens_in, r.tokens_out) for r in trace.snapshot()] == [(1234, 567)]
+
+    @patch("etzah.manager.OpenRouterProvider")
+    def test_a_reply_without_usage_has_no_token_note(self, provider_class):
+        """Test nothing is invented when the provider reports no usage."""
+        provider_class.return_value.generate.return_value = LLMResponse(
+            content="Answer", model="openai/gpt-6-sol"
+        )
+
+        with tool_call_trace() as trace:
+            _, model_used = ModelManager(api_key="or-key").generate_content("Hi")
+
+        assert model_used == "openai/gpt-6-sol"
+        assert [(r.tokens_in, r.tokens_out) for r in trace.snapshot()] == [(None, None)]
+
+
+class TestModelManagerPlanTimeout:
+    """Tests for a Z.ai plan call that ran out of time."""
+
+    @patch("etzah.manager.ZaiCodingProvider")
+    @patch("etzah.manager.OpenRouterProvider")
+    def test_plan_timeout_never_falls_back_to_paid_openrouter(self, openrouter_class, zai_class):
+        """Test a timed-out plan call is not sent again to a route billed per token."""
+        zai = zai_class.return_value
+        zai.resolve.return_value = "glm-5.3"
+        zai.generate.side_effect = ProviderTimeoutError("no complete reply within 600 s")
+
+        with patch.dict("os.environ", {"ZAI_CODING_API_KEY": "zai-key"}):
+            manager = ModelManager(api_key="or-key")
+            with tool_call_trace() as trace:
+                with pytest.raises(ProviderTimeoutError) as exc_info:
+                    manager.generate_content("Hi", model="~z-ai/glm-latest")
+
+        openrouter_class.return_value.generate.assert_not_called()
+        message = str(exc_info.value)
+        assert "no complete reply within 600 s" in message
+        assert "not retried on OpenRouter" in message
+        stats = manager.get_stats()
+        assert (stats["zai_calls"], stats["zai_fallbacks"]) == (1, 0)
+        assert manager.failed_calls == 1
+        assert [(r.route, r.result, r.error_type, r.fallback) for r in trace.snapshot()] == [
+            ("zai-plan", "error", "ProviderTimeoutError", False)
+        ]
+
+    @patch("etzah.manager.ZaiCodingProvider")
+    @patch("etzah.manager.OpenRouterProvider")
+    def test_quota_fallback_names_openrouter_the_reason_and_the_tokens(
+        self, openrouter_class, zai_class
+    ):
+        """Test a plan quota error may fall back, and the label says all of it."""
+        zai = zai_class.return_value
+        zai.resolve.return_value = "glm-5.3"
+        zai.generate.side_effect = RateLimitError("quota window exhausted (Z.ai code 1308)")
+        openrouter_class.return_value.generate.return_value = LLMResponse(
+            content="Answer",
+            model="z-ai/glm-5.3",
+            usage={"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12},
+        )
+
+        with patch.dict("os.environ", {"ZAI_CODING_API_KEY": "zai-key"}):
+            _, model_used = ModelManager(api_key="or-key").generate_content(
+                "Hi", model="~z-ai/glm-latest"
+            )
+
+        assert model_used == (
+            "z-ai/glm-5.3 · OpenRouter (Z.ai failed: quota window exhausted (Z.ai code 1308))"
+            " · tokens 5 in / 7 out"
+        )

@@ -6,7 +6,13 @@ from typing import Any
 
 from ..services.cache import ResponseCache
 from ..tools.base import ToolOutput
-from .observability import log_tool_call, sanitize_tool, summarize_trace, tool_call_trace
+from .observability import (
+    log_tool_call,
+    sanitize_tool,
+    summarize_trace,
+    tool_call_trace,
+    total_tokens,
+)
 from .registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -98,6 +104,7 @@ class ConversationOrchestrator:
                         output.model_used = traced_model
                     # Any reply that stopped at the output limit makes the result partial
                     truncated = any(record.truncated for record in records)
+                    tokens_in, tokens_out = total_tokens(records)
 
                     # A tool can veto caching one result, e.g. a partial one
                     if (
@@ -114,6 +121,7 @@ class ConversationOrchestrator:
                     self.total_execution_ms += elapsed_ms
             except Exception as exc:
                 elapsed_ms = (time.monotonic() - call_started) * 1000
+                records = trace.snapshot()
                 (
                     traced_model,
                     traced_route,
@@ -121,7 +129,8 @@ class ConversationOrchestrator:
                     any_private,
                     _,
                     calls,
-                ) = summarize_trace(trace.snapshot())
+                ) = summarize_trace(records)
+                tokens_in, tokens_out = total_tokens(records)
                 log_tool_call(
                     tool=tool_name,
                     model=traced_model,
@@ -132,6 +141,8 @@ class ConversationOrchestrator:
                     private_only=req_private_only or any_private,
                     error_type=type(exc).__name__,
                     calls=calls,
+                    tokens_in=tokens_in,
+                    tokens_out=tokens_out,
                 )
                 raise
 
@@ -158,6 +169,8 @@ class ConversationOrchestrator:
             error_type=traced_error_type if not output.success else None,
             calls=calls,
             truncated=truncated,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
         )
 
         return output

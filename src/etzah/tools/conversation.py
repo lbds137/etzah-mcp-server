@@ -30,13 +30,40 @@ def _default_sessions_path() -> Path | None:
     return Path(os.path.expanduser(stripped)) if stripped else None
 
 
+def _project_dir() -> str | None:
+    """The folder this server works for: its working directory, as the client set it."""
+    try:
+        return os.path.realpath(os.getcwd())
+    except OSError as e:
+        logger.warning(f"No working directory ({e}); conversations are not scoped to a folder")
+        return None
+
+
+def _all_projects() -> bool:
+    """Whether ETZAH_SESSIONS_ALL_PROJECTS lifts the per-folder limit.
+
+    An environment switch, not a tool parameter: the person running the server
+    decides it, not the agent calling the tools.
+    """
+    return os.environ.get("ETZAH_SESSIONS_ALL_PROJECTS", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
 def get_session_manager():
     """Get or create the session manager instance."""
     global _session_manager
     if _session_manager is None:
         from ..services.session_manager import SessionManager
 
-        _session_manager = SessionManager(storage_path=_default_sessions_path())
+        _session_manager = SessionManager(
+            storage_path=_default_sessions_path(),
+            project_dir=_project_dir(),
+            all_projects=_all_projects(),
+        )
     return _session_manager
 
 
@@ -108,6 +135,16 @@ class StartConversationTool(MCPTool):
             initial_message = parameters.get("initial_message")
 
             model_manager = get_model_manager()
+            # Creating a session can evict the oldest one in the shared store,
+            # so everything that can be refused is refused first
+            if initial_message is not None:
+                if not isinstance(initial_message, str) or not initial_message.strip():
+                    return ToolOutput(
+                        success=False, error="initial_message must be a non-empty string"
+                    )
+                if not model_manager:
+                    return ToolOutput(success=False, error="Model manager not available")
+
             session_manager = get_session_manager()
             session_id = session_manager.create_session(
                 model=model,
@@ -129,16 +166,8 @@ class StartConversationTool(MCPTool):
                 result_lines.append(f"**System Prompt:** {system_prompt[:100]}...")
 
             if initial_message is not None:
-                if not isinstance(initial_message, str) or not initial_message.strip():
-                    _cleanup_session(session_manager, session_id)
-                    return ToolOutput(
-                        success=False, error="initial_message must be a non-empty string"
-                    )
-                if not model_manager:
-                    _cleanup_session(session_manager, session_id)
-                    return ToolOutput(success=False, error="Model manager not available")
                 try:
-                    response, _model_used = session_manager.send_message(
+                    response, model_used = session_manager.send_message(
                         session_id,
                         initial_message,
                         model_manager,
@@ -154,6 +183,8 @@ class StartConversationTool(MCPTool):
                         f"**You:** {initial_message}",
                         "",
                         f"**{model}:** {response}",
+                        "",
+                        f"[Model: {model_used}]",
                     ]
                 )
 
@@ -268,7 +299,10 @@ class ListConversationsTool(MCPTool):
 
     @property
     def description(self) -> str:
-        return "List all active conversation sessions with their status and preview."
+        return (
+            "List the active conversation sessions of this project folder "
+            "with their status and preview."
+        )
 
     @property
     def input_schema(self) -> dict[str, Any]:
@@ -285,18 +319,26 @@ class ListConversationsTool(MCPTool):
             session_manager = get_session_manager()
             sessions = session_manager.list_sessions()
             stats = session_manager.get_stats()
+            elsewhere = stats["active_sessions"] - len(sessions)
 
             if not sessions:
+                other_folders = (
+                    f" ({elsewhere} in other project folders are not shown.)" if elsewhere else ""
+                )
                 return ToolOutput(
                     success=True,
                     result=(
-                        "📭 **No active conversations**\n\n"
+                        f"📭 **No active conversations**{other_folders}\n\n"
                         "Use `start_conversation` to begin a new session."
                     ),
                 )
 
+            counts = f"{stats['active_sessions']}/{stats['max_sessions']}"
+            if elsewhere:
+                counts = f"{len(sessions)} in this project folder; {counts} in the shared store"
+
             result_lines = [
-                f"📋 **Active Conversations** ({stats['active_sessions']}/{stats['max_sessions']})",
+                f"📋 **Active Conversations** ({counts})",
                 "",
             ]
 

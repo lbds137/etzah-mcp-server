@@ -5,7 +5,7 @@ A Model Context Protocol (MCP) server that enables Claude to collaborate with mu
 ## Features
 
 - **Multi-Model Support**: Access hundreds of models via OpenRouter, plus GLM on a Z.ai coding plan
-- **Dynamic Model Discovery**: List and filter available models by provider, capability, or pricing
+- **Dynamic Model Discovery**: List available models with their prices, filtered by provider, capability, or free tier
 - **Per-Request Model Override**: Use different models for different tasks
 - **Multiple Collaboration Tools**: Multi-model debates, code review, debugging, refactoring, brainstorming, test generation, explanations, multi-turn conversations
 - **Response Caching**: A repeated question to the same model is answered from cache for an hour
@@ -53,8 +53,10 @@ A key set as an environment variable before etzah starts takes priority over
 a stored credential; a stored credential takes priority over a `.env` line, so
 a stale `.env` can't shadow a new key. To keep the credentials somewhere else,
 set `ETZAH_CREDENTIALS_DIR` in the server's environment (for example in the
-MCP server entry of your Claude config). It is read before `.env` loads, so a
-`.env` line for it has no effect.
+MCP server entry of your Claude config) or in the `.env` described below; the
+server reads both. `scripts/set-secret.sh` does not read `.env`, so set the
+variable in the shell you run it from as well, or the key is stored in the
+default folder.
 
 **Other settings** go in the `.env` beside the launcher,
 `~/.claude-mcp-servers/etzah/.env` (optional; defaults shown). Etzah reads that
@@ -101,6 +103,8 @@ The `[Model: ...]` line under each answer shows the tokens the call used when
 the provider reports them, for example
 `[Model: openai/gpt-6-sol · tokens 1,234 in / 567 out]`, and the `tool_call`
 log line carries the same counts as `tokens_in` and `tokens_out`.
+`list_models` prints each model's price per 1M tokens where OpenRouter
+publishes one.
 
 ### 4. Register with Claude
 

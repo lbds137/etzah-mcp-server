@@ -201,3 +201,87 @@ class TestListModelsToolExecute:
         assert result.success is True
         lines = _model_lines(result.result)
         assert lines == ["• ~openai/gpt-sol-latest - 1M context (vision, function_calling)"]
+
+
+def _priced(pricing):
+    return ModelInfo(
+        id="somevendor/model-a",
+        name="Some Vendor: Model A",
+        provider="somevendor",
+        context_length=1000,
+        pricing=pricing,
+    )
+
+
+class TestListModelsPrices:
+    """The price is printed where the model data carries one."""
+
+    @pytest.mark.asyncio
+    async def test_price_is_shown_per_million_tokens(self, server, manager):
+        """OpenRouter gives dollars per token as strings; the line shows dollars per 1M."""
+        manager.list_models.return_value = [
+            ModelInfo.from_openrouter(
+                {
+                    "id": "somevendor/model-a",
+                    "context_length": 400_000,
+                    "pricing": {"prompt": "0.000003", "completion": "0.000015"},
+                }
+            ),
+            ModelInfo(
+                id="somevendor/model-b",
+                name="b",
+                provider="somevendor",
+                context_length=1000,
+                capabilities=["code"],
+                pricing={"prompt": 0.000000075, "completion": 0.0000003},
+            ),
+            ModelInfo(
+                id="somevendor/model-c",
+                name="c",
+                provider="somevendor",
+                context_length=1000,
+                pricing={"prompt": "0.00125", "completion": "0.01"},
+            ),
+        ]
+
+        lines = _model_lines((await ListModelsTool().execute({})).result)
+
+        assert lines == [
+            "• somevendor/model-a - 400K context - $3 in / $15 out per 1M tokens",
+            "• somevendor/model-b - 1K context (code) - $0.075 in / $0.3 out per 1M tokens",
+            "• somevendor/model-c - 1K context - $1,250 in / $10,000 out per 1M tokens",
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "pricing",
+        [
+            {},
+            {"prompt": "0", "completion": "0"},
+            {"prompt": 0, "completion": 0},
+            {"prompt": "-1", "completion": "-1"},
+            {"prompt": "n/a", "completion": None},
+            {"prompt": float("nan"), "completion": float("inf")},
+            {"prompt": True, "completion": ["0.1"]},
+            None,
+        ],
+    )
+    async def test_no_price_is_printed_when_the_data_has_none(self, server, manager, pricing):
+        manager.list_models.return_value = [_priced(pricing)]
+
+        lines = _model_lines((await ListModelsTool().execute({})).result)
+
+        assert lines == ["• somevendor/model-a - 1K context"]
+
+    @pytest.mark.asyncio
+    async def test_a_one_sided_price_shows_the_side_it_has(self, server, manager):
+        manager.list_models.return_value = [_priced({"prompt": "0.000001", "completion": "0"})]
+
+        lines = _model_lines((await ListModelsTool().execute({})).result)
+
+        assert lines == ["• somevendor/model-a - 1K context - $1 in per 1M tokens"]
+
+    def test_description_does_not_promise_a_price_filter(self):
+        description = ListModelsTool().description
+        assert "free tier" in description
+        assert "price per 1M tokens where known" in description

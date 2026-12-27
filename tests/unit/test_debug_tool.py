@@ -296,3 +296,14 @@ class TestDebugToolSessionIntegration:
 
         assert "Previous Debugging Context" in result
         assert "Debug question 1" in result
+
+
+def test_descriptions_do_not_claim_a_history_the_tool_does_not_keep():
+    """debug reads a conversation's last turns; it records nothing itself."""
+    tool = DebugTool()
+    session_id = tool.input_schema["properties"]["session_id"]["description"]
+
+    assert "Tracks previous attempts" not in tool.description
+    assert "keeps no history of its own" in tool.description
+    assert "track" not in session_id.lower()
+    assert "not added to that conversation" in session_id

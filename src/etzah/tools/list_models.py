@@ -1,11 +1,43 @@
 """Tool for listing available LLM models."""
 
 import logging
+import math
 from typing import Any
 
 from .base import MCPTool, ToolOutput, get_model_manager
 
 logger = logging.getLogger(__name__)
+
+
+def _per_million(per_token: Any) -> str | None:
+    """Dollars per 1M tokens from OpenRouter's dollars per token, or None.
+
+    None for a missing, unparseable, zero or negative value: no price is better
+    than a wrong one. Four significant digits ($0.075, $3, $1,250).
+    """
+    if isinstance(per_token, bool) or not isinstance(per_token, int | float | str):
+        return None
+    try:
+        price = float(per_token) * 1_000_000
+    except ValueError:
+        return None
+    if not math.isfinite(price) or price <= 0:
+        return None
+    decimals = max(0, 3 - math.floor(math.log10(price)))
+    text = f"{price:,.{decimals}f}"
+    return "$" + (text.rstrip("0").rstrip(".") if decimals else text)
+
+
+def _price_note(pricing: Any) -> str:
+    """' - $3 in / $15 out per 1M tokens', or '' when the data has no price."""
+    if not isinstance(pricing, dict):
+        return ""
+    sides = [
+        (_per_million(pricing.get("prompt")), "in"),
+        (_per_million(pricing.get("completion")), "out"),
+    ]
+    shown = [f"{price} {side}" for price, side in sides if price]
+    return f" - {' / '.join(shown)} per 1M tokens" if shown else ""
 
 
 class ListModelsTool(MCPTool):
@@ -19,7 +51,8 @@ class ListModelsTool(MCPTool):
     def description(self) -> str:
         return (
             "List available LLM models with optional filtering by provider, "
-            "capability, or free tier. Returns model names, context lengths, and pricing."
+            "capability, or free tier. Returns model IDs, context lengths, capabilities, "
+            "and the price per 1M tokens where known."
         )
 
     @property
@@ -137,6 +170,8 @@ class ListModelsTool(MCPTool):
                 if model.capabilities:
                     caps = ", ".join(model.capabilities)
                     line += f" ({caps})"
+
+                line += _price_note(model.pricing)
 
                 result_lines.append(line)
 

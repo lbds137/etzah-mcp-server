@@ -106,8 +106,10 @@ class StartConversationTool(MCPTool):
                 "system_prompt": {
                     "type": "string",
                     "description": (
-                        "Optional system prompt to set the model's role/context "
-                        "(e.g., 'You are a Python expert specializing in async programming')"
+                        "Optional instructions that set the model's role/context "
+                        "(e.g., 'You are a Python expert specializing in async programming'). "
+                        "Sent at the top of every prompt as 'System: ...' text, not as a "
+                        "separate system-role message."
                     ),
                     "default": "",
                 },

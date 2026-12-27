@@ -977,3 +977,82 @@ class TestModelManagerPlanTimeout:
             "z-ai/glm-5.3 · OpenRouter (Z.ai failed: quota window exhausted (Z.ai code 1308))"
             " · tokens 5 in / 7 out"
         )
+
+
+class TestModelManagerExclusionPolicy:
+    """Tests that the exclusion list holds for routers and for the model that answered."""
+
+    @pytest.mark.parametrize("model_id", ["openrouter/auto", "~openrouter/auto", "OpenRouter/Free"])
+    @patch("etzah.manager.OpenRouterProvider")
+    def test_router_names_are_refused_before_any_call(self, provider_class, model_id):
+        """Test a name that hides the vendor never reaches the provider."""
+        manager = ModelManager(api_key="or-key")
+
+        with pytest.raises(LLMProviderError, match="does not name its vendor") as exc_info:
+            manager.generate_content("Hi", model=model_id)
+        with pytest.raises(LLMProviderError, match="does not name its vendor"):
+            manager.set_model(model_id)
+
+        assert exc_info.value.provider == "policy-gate"
+        provider_class.return_value.generate.assert_not_called()
+        assert manager.active_model == manager.default_model
+        assert manager.failed_calls == 1
+
+    @pytest.mark.parametrize(
+        ("requested", "served"),
+        [
+            ("~somevendor/some-latest", "x-ai/grok-5"),
+            ("@preset/my-preset", "x-ai/grok-5-fast"),
+            ("openai/gpt-6-sol@preset/mine", "xai/grok-5"),
+        ],
+    )
+    @patch("etzah.manager.OpenRouterProvider")
+    def test_answer_served_by_an_excluded_model_is_rejected(
+        self, provider_class, requested, served
+    ):
+        """Test an alias or preset that resolved to an excluded vendor yields no answer."""
+        provider_class.return_value.generate.return_value = LLMResponse(
+            content="An answer that must not be shown", model=served
+        )
+        manager = ModelManager(api_key="or-key")
+
+        with tool_call_trace() as trace:
+            with pytest.raises(LLMProviderError, match="Answer rejected") as exc_info:
+                manager.generate_content("Hi", model=requested)
+
+        message = str(exc_info.value)
+        assert served in message and requested in message
+        assert "must not be shown" not in message
+        assert exc_info.value.provider == "policy-gate"
+        assert (manager.successful_calls, manager.failed_calls) == (0, 1)
+        assert [(r.route, r.result) for r in trace.snapshot()] == [
+            ("openrouter", "ok"),
+            ("policy-gate", "error"),
+        ]
+
+    @patch("etzah.manager.ZaiCodingProvider")
+    @patch("etzah.manager.OpenRouterProvider")
+    def test_fallback_answer_from_an_excluded_model_is_rejected(self, openrouter_class, zai_class):
+        """Test the check covers the fallback route, not only the direct one."""
+        zai = zai_class.return_value
+        zai.resolve.return_value = "glm-5.3"
+        zai.generate.side_effect = RateLimitError("quota window exhausted")
+        openrouter_class.return_value.generate.return_value = LLMResponse(
+            content="Answer", model="x-ai/grok-5"
+        )
+
+        with patch.dict("os.environ", {"ZAI_CODING_API_KEY": "zai-key"}):
+            with pytest.raises(LLMProviderError, match="Answer rejected"):
+                ModelManager(api_key="or-key").generate_content("Hi", model="~z-ai/glm-latest")
+
+    @patch("etzah.manager.OpenRouterProvider")
+    def test_routers_are_left_out_of_the_model_list(self, provider_class):
+        """Test list_models does not offer a name the gate refuses."""
+        provider_class.return_value.list_models.return_value = [
+            ModelInfo(id="openai/gpt-6-sol", name="GPT-6 Sol", provider="openai"),
+            ModelInfo(id="openrouter/auto", name="Auto Router", provider="openrouter"),
+        ]
+
+        models = ModelManager(api_key="or-key").list_models()
+
+        assert [m.id for m in models] == ["openai/gpt-6-sol"]

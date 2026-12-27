@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ..providers.cli_sub import is_excluded_model, is_model_private_allowed
+from ..providers.cli_sub import exclusion_message, is_excluded_model, is_model_private_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -478,7 +478,7 @@ class SessionManager:
             The session ID
         """
         if is_excluded_model(model):
-            raise ValueError(f"Model '{model}' is excluded by policy")
+            raise ValueError(exclusion_message(model))
         if private_only and not is_model_private_allowed(model, model_manager):
             raise ValueError(f"Model '{model}' is excluded when private_only=True")
 

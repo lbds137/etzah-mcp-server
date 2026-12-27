@@ -205,6 +205,16 @@ class TestSessionManager:
 
         assert manager.sessions[session_id].metadata == {"purpose": "testing"}
 
+    def test_create_session_refuses_a_router_before_evicting(self):
+        """Test a router name opens no conversation and costs nobody theirs."""
+        manager = SessionManager(max_sessions=1)
+        kept = manager.create_session(model="model-1")
+
+        with pytest.raises(ValueError, match="does not name its vendor"):
+            manager.create_session(model="openrouter/auto")
+
+        assert list(manager.sessions) == [kept]
+
     def test_create_session_cleanup_oldest(self):
         """Test that oldest session is removed when at capacity."""
         manager = SessionManager(max_sessions=2)

@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-from ..providers.cli_sub import is_excluded_model
+from ..providers.cli_sub import exclusion_message, is_excluded_model
 from .base import MCPTool, ToolOutput, get_model_manager
 
 logger = logging.getLogger(__name__)
@@ -49,7 +49,7 @@ class SetModelTool(MCPTool):
             if is_excluded_model(model_id):
                 return ToolOutput(
                     success=False,
-                    error=f"Model '{model_id}' is excluded by policy",
+                    error=exclusion_message(model_id),
                 )
 
             manager = get_model_manager()

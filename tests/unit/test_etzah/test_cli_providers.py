@@ -20,8 +20,10 @@ from etzah.providers.cli_sub import (
     _check_quota_gate,
     _parse_model_map,
     _scrubbed_child_env,
+    exclusion_message,
     is_excluded_model,
     is_non_private_model,
+    is_router_model,
     private_openrouter_extra_body,
     private_openrouter_providers,
 )
@@ -177,6 +179,32 @@ class TestPrivacyAllowlistAndPolicyGate:
     )
     def test_global_xai_exclusion(self, model_id, excluded):
         assert is_excluded_model(model_id) is excluded
+
+    @pytest.mark.parametrize(
+        ("model_id", "excluded"),
+        [
+            ("openrouter/auto", True),
+            ("openrouter/free", True),
+            ("~openrouter/auto", True),
+            (" OpenRouter/Auto ", True),
+            ("openrouter/some-unattributed-model", True),
+            ("openrouter/auto:floor", True),
+            # The vendor is in the name: the served model is checked after the call
+            ("~openai/gpt-sol-latest", False),
+            ("openai/gpt-5@preset/mine", False),
+            ("@preset/mine", False),
+            # A model that merely has the word in its slug is not the namespace
+            ("somevendor/openrouter-tuned", False),
+            ("openrouter", False),
+        ],
+    )
+    def test_openrouter_namespace_is_excluded_because_it_hides_the_vendor(self, model_id, excluded):
+        assert is_excluded_model(model_id) is excluded
+        assert is_router_model(model_id) is excluded
+
+    def test_exclusion_message_says_why_a_router_is_refused(self):
+        assert "does not name its vendor" in exclusion_message("openrouter/auto")
+        assert exclusion_message("x-ai/grok-4") == "Model 'x-ai/grok-4' is excluded by policy"
 
 
 class TestEnvAllowlistAndQuotaGate:

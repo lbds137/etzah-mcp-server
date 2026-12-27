@@ -152,8 +152,25 @@ def _scrubbed_child_env(*, extra: dict[str, str] | None = None) -> dict[str, str
 _MODEL_COMPONENT_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 
+def is_router_model(model_id: str) -> bool:
+    """Return True for an ID in OpenRouter's own namespace ("openrouter/auto").
+
+    That namespace holds OpenRouter's routers, which pick the model per request,
+    and models it lists without naming their vendor. Etzah cannot limit either
+    to the vendors the policy allows, and checking the model that answered comes
+    too late: the prompt has been sent by then.
+    """
+    vendor, slash, slug = model_id.strip().lower().lstrip("~").partition("/")
+    return vendor == "openrouter" and bool(slash) and bool(slug)
+
+
 def is_excluded_model(model_id: str) -> bool:
-    """Return True if model_id is globally excluded by repository policy (xAI / Grok)."""
+    """Return True if model_id is globally excluded by repository policy.
+
+    Excluded: xAI / Grok by name, and OpenRouter-namespace IDs, which hide the
+    vendor (see is_router_model). Aliases and presets that name a vendor pass
+    here; ModelManager checks the model that served them as well.
+    """
     cleaned = model_id.strip().lower()
     if not cleaned:
         return False
@@ -162,7 +179,18 @@ def is_excluded_model(model_id: str) -> bool:
             continue
         if tok in ("x-ai", "xai") or tok.startswith("grok"):
             return True
-    return False
+    return is_router_model(cleaned)
+
+
+def exclusion_message(model_id: str) -> str:
+    """The refusal to show for a model is_excluded_model() rejects."""
+    message = f"Model '{model_id}' is excluded by policy"
+    if is_router_model(model_id):
+        message += (
+            ": an OpenRouter router or unattributed model does not name its vendor, so it "
+            "cannot be kept to the vendors the policy allows. Name a model by vendor instead"
+        )
+    return message
 
 
 def _normalize_openrouter_candidate(model_id: str) -> str:

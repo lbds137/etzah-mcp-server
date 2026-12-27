@@ -27,7 +27,7 @@ from .providers.base import (
     ProviderTimeoutError,
     RateLimitError,
 )
-from .providers.cli_sub import AGY_EFFORT_SUFFIXES
+from .providers.cli_sub import AGY_EFFORT_SUFFIXES, exclusion_message
 
 logger = logging.getLogger(__name__)
 
@@ -216,7 +216,7 @@ class ModelManager:
         """
         if is_excluded_model(model_id):
             raise LLMProviderError(
-                f"Model '{model_id}' is excluded by policy",
+                exclusion_message(model_id),
                 provider="policy-gate",
                 model=model_id,
             )
@@ -366,7 +366,7 @@ class ModelManager:
                 )
             )
             raise LLMProviderError(
-                f"Model '{model_to_use}' is excluded by policy",
+                exclusion_message(model_to_use),
                 provider="policy-gate",
                 model=model_to_use,
             )
@@ -523,6 +523,29 @@ class ModelManager:
             self.failed_calls += 1
             logger.error(f"Generation failed: {e}")
             raise
+
+        # The policy holds for the model that answered, not only the one asked
+        # for: an alias or a preset can resolve to an excluded vendor
+        if isinstance(response.model, str) and is_excluded_model(response.model):
+            self.failed_calls += 1
+            logger.error(f"Answer from excluded model {response.model} rejected")
+            record_llm_call(
+                LLMCallRecord(
+                    model=response.model,
+                    route="policy-gate",
+                    duration_ms=_elapsed_ms(started),
+                    result="error",
+                    private_only=private_only,
+                    error_type="LLMProviderError",
+                )
+            )
+            raise LLMProviderError(
+                f"Answer rejected: '{model_to_use}' was served by '{response.model}', which is "
+                "excluded by policy. The call had already run (and been billed) when this was "
+                "known; name a model by its vendor to avoid it.",
+                provider="policy-gate",
+                model=response.model,
+            )
 
         self.successful_calls += 1
         return response, model_used + _label_notes(response)

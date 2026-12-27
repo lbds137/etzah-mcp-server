@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..manager import ModelManager
-from ..providers.cli_sub import is_excluded_model, is_model_private_allowed
+from ..providers.cli_sub import exclusion_message, is_excluded_model, is_model_private_allowed
 from .base import (
     PRIVATE_ONLY_DESCRIPTION,
     MCPTool,
@@ -315,7 +315,7 @@ class DebateTool(MCPTool):
 
         for mid in models:
             if is_excluded_model(mid):
-                return f"Model '{mid}' is excluded by policy"
+                return exclusion_message(mid)
             if private_only and not is_model_private_allowed(mid, model_manager):
                 return f"Model '{mid}' is excluded when private_only=True"
 

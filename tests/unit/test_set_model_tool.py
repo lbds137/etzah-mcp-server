@@ -150,3 +150,13 @@ class TestSetModelToolExecute:
             result = await SetModelTool().execute({"model": "~z-ai/glm-latest"})
         assert result.success is False
         assert result.error == "Model manager not available"
+
+
+@pytest.mark.asyncio
+async def test_router_name_is_refused_with_the_reason(server, manager):
+    """A router cannot become the default: its vendor is unknown until it answers."""
+    result = await SetModelTool().execute({"model": "openrouter/auto"})
+
+    assert result.success is False
+    assert "does not name its vendor" in result.error
+    manager.set_model.assert_not_called()

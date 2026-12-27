@@ -114,7 +114,7 @@ Then reconnect the server in each open Claude Code session (`/mcp` → etzah →
 
 ## AI-assisted development
 
-Development of Etzah is AI-assisted, using several AI models from multiple providers, openly labeled as such. With one exception, every change lands by pull request after an automated AI review, the full automated test suite and CI; green checks merge it automatically. The one exception is changes to the review workflow itself, which the maintainer reviews and merges by hand. The maintainer decides product and design questions.
+Development of Etzah is AI-assisted, using several AI models from multiple providers, openly labeled as such. Every code change lands by pull request after an automated AI review, the full automated test suite and CI; green checks merge it automatically. The one exception is changes to the review workflow itself, which the maintainer reviews and merges by hand. The maintainer decides product and design questions.
 
 ## License
 

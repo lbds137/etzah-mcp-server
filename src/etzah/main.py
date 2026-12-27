@@ -401,8 +401,8 @@ class EtzahMCPServer:
         # The instructions name the same tools tools/list serves, from the same source.
         tool_names = sorted(t["name"] for t in self.tool_registry.get_mcp_tool_definitions())
         instructions = (
-            f"Tools: {', '.join(tool_names)}. Every tool accepts an optional model "
-            "override; set_model changes the default. GLM models route via the Z.ai "
+            f"Tools: {', '.join(tool_names)}. Tools that give one model's answer accept an "
+            "optional model override; set_model changes the default. GLM models route via the Z.ai "
             "coding plan; everything else via OpenRouter."
         )
 

@@ -11,10 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Structured single-line observability logging: every MCP tool call emits one `tool_call {...}` JSON line on `etzah.core.observability` with `tool`, resolved `model`, `route` (`zai-plan`, `agy-cli`, `claude-cli`, `openrouter`, `->openrouter` / `->privacy-gate` fallbacks, `zai-unavailable->openrouter`, `cache`, gates, `none`, or `multiple` with per-call `calls` for multi-call tools like `debate`), `duration_ms`, and `result` (never logging prompts, responses, or keys).
 - Conversation sessions persist across reconnects and server restarts in `~/.claude-mcp-servers/etzah/sessions.json` (atomic `0600` writes with multi-process file locking; configurable via `ETZAH_SESSIONS_FILE`, set empty to disable; corrupt/unsupported files are backed up before the first overwrite).
 
-- The `[Model: ...]` line under an answer shows the tokens the call used when the provider reports them (`· tokens 1,234 in / 567 out`), and the `tool_call` log line carries `tokens_in` / `tokens_out` (per call inside `calls` for multi-call tools). The README has a Cost section; it advises a credit limit on the OpenRouter key.
+- The `[Model: ...]` line under an answer shows the tokens the call used when the provider reports them (`· tokens 1,234 in / 567 out`), and the `tool_call` log line carries `tokens_in` / `tokens_out` (per call inside `calls` for multi-call tools). `docs/configuration.md` has a Cost section; it advises a credit limit on the OpenRouter key.
 - `tool-calls.log`, beside the main log: the `tool_call` lines alone, appended and never rotated, so the record of routes and fallbacks is not pushed out by start-up lines and rotations. It grows until you trim it.
 - `list_models` prints each model's price per 1M tokens (`$3 in / $15 out per 1M tokens`) where OpenRouter publishes one.
-- The README says what is sent where: the three routes, that default OpenRouter calls carry no provider preferences, what `private_only` changes, and the app attribution headers.
+- `docs/configuration.md` says what is sent where: the three routes, that default OpenRouter calls carry no provider preferences, what `private_only` changes, and the app attribution headers.
 
 ### Changed
 - Gemini is Gemini 4 only: the registry, the private debate panel, the bare and `~google/gemini-*-latest` alias mapping, and the agy defaults now use `google/gemini-4-carbon` / `-neon` / `-hydrogen`; unsuffixed agy Gemini 4 IDs get `-high`, and `gemini-3.8-flash` is no longer agy-native.
@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A model is tagged `vision` when its input modalities include images (`text+image+file->text` too), not only for the exact string `text+image->text`.
 - Corrected descriptions: `debug` keeps no history of its own (it reads the last turns of a conversation passed as `session_id` and adds nothing to it); a conversation's `system_prompt` travels as `System: ...` text at the top of the prompt, not as a system-role message; `ETZAH_CREDENTIALS_DIR` does work from the launcher's `.env` (the README said it did not); `list_models` filters by provider, capability or free tier, not by price.
 - `openai` is required as `>=1.0.0,<4`, so a new major version of the SDK is not picked up before it has been tried. `scripts/install.sh` creates `.env` with mode `0600`; an existing `.env` is left as it is.
+- The README is shorter and starts with what leaves your machine, what calls cost, the install steps in the right order and something to try. Keys, every setting, costs, routes, `private_only`, saved conversations and logs moved to `docs/configuration.md`, which also covers settings that were undocumented (the local CLI routes, `ETZAH_CLI_TIMEOUT`, `ETZAH_DEBUG`, `ETZAH_MCP_DIR`). A test compares the tool tables and the settings with the code.
+- Corrected: only tools that give one model's answer take a `model` parameter (the docs and the server's own instructions said all of them), and `install.sh` prints the registration command but does not register the server.
 
 ### Removed
 - Removed the `council-keys` read-both fallback; both machines re-encrypted under `etzah-keys` on 2026-12-03.

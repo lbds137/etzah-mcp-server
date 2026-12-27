@@ -135,8 +135,23 @@ class JsonRpcServer:
                     error=JsonRpcError(ERROR_PARSE, f"Parse error: {e}").to_dict()
                 ).to_dict()
 
+            # A message is one JSON object. An array is a batch, which MCP
+            # dropped and this server never ran: refuse it as an invalid
+            # request (null id, as for a parse error) instead of crashing on it.
+            if not isinstance(request_data, dict):
+                reason = (
+                    "batch requests are not supported"
+                    if isinstance(request_data, list)
+                    else "a request must be a JSON object"
+                )
+                return JsonRpcResponse(
+                    error=JsonRpcError(
+                        ERROR_INVALID_REQUEST, f"Invalid request: {reason}"
+                    ).to_dict()
+                ).to_dict()
+
             # A notification has no "id" member (distinct from id == null)
-            is_notification = isinstance(request_data, dict) and "id" not in request_data
+            is_notification = "id" not in request_data
 
             # Parse request
             try:

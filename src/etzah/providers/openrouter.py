@@ -17,6 +17,7 @@ from .base import (
     ModelNotFoundError,
     ProviderTimeoutError,
     RateLimitError,
+    env_number,
     sdk_env_hidden,
 )
 
@@ -58,7 +59,9 @@ class OpenRouterProvider(LLMProvider):
         self.app_name = app_name
         self._client: OpenAI | None = None
         self.cache_ttl = (
-            cache_ttl if cache_ttl is not None else float(os.getenv("ETZAH_CACHE_TTL", "3600"))
+            cache_ttl
+            if cache_ttl is not None
+            else env_number("ETZAH_CACHE_TTL", 3600, allow_zero=True)
         )
         self._models_cache: list[ModelInfo] | None = None
         self._next_fetch: float = 0.0

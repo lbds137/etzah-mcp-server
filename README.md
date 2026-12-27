@@ -72,6 +72,10 @@ ETZAH_TIMEOUT=600000
 # ETZAH_SESSIONS_FILE=~/.claude-mcp-servers/etzah/sessions.json  # empty disables persistence
 ```
 
+`ETZAH_TIMEOUT` is in milliseconds and `ETZAH_CACHE_TTL` in seconds. A value
+that is not a usable number (text, a negative, `inf`, or a timeout of 0) is
+ignored with a warning in the log, and the default applies.
+
 With a Z.ai key set, requests for GLM models the plan carries (`~z-ai/glm-latest`,
 `z-ai/glm-5.3`, or a bare `glm-5.3`) go to the plan. The output names the route,
 for example `[Model: z-ai/glm-5.3 · Z.ai plan]`. If the plan fails (quota, busy,

@@ -1,7 +1,6 @@
 """Model manager for Etzah MCP server."""
 
 import logging
-import math
 import os
 import re
 import time
@@ -26,6 +25,7 @@ from .providers.base import (
     ModelNotFoundError,
     ProviderTimeoutError,
     RateLimitError,
+    env_number,
 )
 from .providers.cli_sub import AGY_EFFORT_SUFFIXES, exclusion_message
 
@@ -122,25 +122,12 @@ class ModelManager:
             or os.getenv("ETZAH_DEFAULT_MODEL", "~openai/gpt-sol-latest")
             or "~openai/gpt-sol-latest"
         )
-        self.timeout = timeout or float(os.getenv("ETZAH_TIMEOUT", "600000")) / 1000
-        raw_cli_timeout = os.getenv("ETZAH_CLI_TIMEOUT")
-        if cli_timeout is not None:
-            self.cli_timeout = cli_timeout
-        elif raw_cli_timeout and raw_cli_timeout.strip():
-            try:
-                parsed_cli_timeout = float(raw_cli_timeout.strip())
-                if not math.isfinite(parsed_cli_timeout) or parsed_cli_timeout <= 0:
-                    raise ValueError("must be finite and > 0")
-                self.cli_timeout = parsed_cli_timeout
-            except ValueError:
-                logger.warning(
-                    "Invalid ETZAH_CLI_TIMEOUT=%r; falling back to %.1fs",
-                    raw_cli_timeout,
-                    self.timeout,
-                )
-                self.cli_timeout = self.timeout
-        else:
-            self.cli_timeout = self.timeout
+        self.timeout = timeout or env_number("ETZAH_TIMEOUT", 600000) / 1000
+        self.cli_timeout = (
+            cli_timeout
+            if cli_timeout is not None
+            else env_number("ETZAH_CLI_TIMEOUT", self.timeout)
+        )
 
         # Initialize the providers
         self._provider: OpenRouterProvider | None = None

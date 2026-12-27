@@ -1317,3 +1317,20 @@ def test_credentials_dir_set_in_the_launcher_env_file_is_used(tmp_path, monkeypa
         assert load.call_args.args == (str(tmp_path / "elsewhere"),)
     finally:
         os.environ.pop("ETZAH_CREDENTIALS_DIR", None)
+
+
+@pytest.mark.parametrize(
+    "message, text",
+    [
+        ("limit must be a positive integer", "Error: limit must be a positive integer"),
+        ("Error: the provider said no", "Error: the provider said no"),
+        ("Errors happen", "Error: Errors happen"),
+    ],
+)
+def test_tool_error_says_error_once(message, text):
+    """Several tools start their message with "Error:" themselves."""
+    from etzah.main import _tool_error
+
+    response = _tool_error(7, message)
+
+    assert response["result"] == {"content": [{"type": "text", "text": text}], "isError": True}

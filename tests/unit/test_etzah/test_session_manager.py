@@ -1518,3 +1518,15 @@ class TestSessionManagerUnsavedReplies:
 
         assert message.startswith(f"Session {sid} ended")
         assert "could not be written" in message
+
+    def test_non_positive_history_limit_is_refused(self, tmp_path):
+        mgr = SessionManager(storage_path=tmp_path / "sessions.json")
+        sid = mgr.create_session(model="test-model")
+        mgr.send_message(sid, "hello", _reply())
+        mgr.send_message(sid, "again", _reply())
+
+        for bad in (0, -1, True, "2"):
+            with pytest.raises(ValueError, match="limit must be a positive integer"):
+                mgr.get_history(sid, limit=bad)
+        assert [t["content"] for t in mgr.get_history(sid, limit=1)] == ["answer"]
+        assert len(mgr.get_history(sid)) == 4

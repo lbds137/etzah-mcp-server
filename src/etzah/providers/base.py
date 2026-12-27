@@ -1,11 +1,15 @@
 """Base classes for LLM providers."""
 
+import logging
+import math
 import os
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 # Variables the OpenAI SDK reads when a client is built and sends on with every
 # request: as OpenAI-Organization / OpenAI-Project headers, as arbitrary extra
@@ -32,6 +36,26 @@ def sdk_env_hidden() -> Iterator[None]:
         yield
     finally:
         os.environ.update(hidden)
+
+
+def env_number(name: str, default: float, *, allow_zero: bool = False) -> float:
+    """A finite number from the environment: above zero, or zero too with allow_zero.
+
+    Unset or empty gives the default. So does anything else that is not such a
+    number (text, inf, nan, a negative), with a warning: a typo in one setting
+    must not stop the server, and a timeout of 0 or inf is never what was meant.
+    """
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = float(raw.strip())
+    except ValueError:
+        value = math.nan
+    if math.isfinite(value) and (value > 0 or (allow_zero and value == 0)):
+        return value
+    logger.warning("Invalid %s=%r; using the default %s", name, raw, default)
+    return default
 
 
 @dataclass
@@ -72,8 +96,16 @@ class ModelInfo:
 
         # Extract capabilities from architecture or description
         capabilities = []
-        arch = data.get("architecture", {})
-        if arch.get("modality") == "text+image->text":
+        arch = data.get("architecture")
+        if not isinstance(arch, dict):
+            arch = {}
+        # What the model accepts: the list where OpenRouter gives one, else the
+        # part of "text+image+file->text" before the arrow
+        inputs = arch.get("input_modalities")
+        if not isinstance(inputs, list):
+            modality = arch.get("modality")
+            inputs = modality.split("->")[0].split("+") if isinstance(modality, str) else []
+        if "image" in inputs:
             capabilities.append("vision")
         if "function" in str(data.get("description", "")).lower():
             capabilities.append("function_calling")

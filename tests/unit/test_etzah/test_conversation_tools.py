@@ -663,3 +663,29 @@ def test_system_prompt_description_says_how_it_is_sent():
 
     assert "'System: ...' text" in description
     assert "not as a separate system-role message" in description
+
+
+class TestHistoryLimit:
+    """limit means "the last N turns", so it starts at 1."""
+
+    def test_schema_states_the_minimum(self):
+        limit = GetConversationHistoryTool().input_schema["properties"]["limit"]
+        assert limit["minimum"] == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", [0, -1])
+    async def test_a_limit_below_one_is_an_error_not_a_different_slice(self, bad, tmp_path):
+        from etzah.services.session_manager import SessionManager
+
+        manager = SessionManager(storage_path=tmp_path / "sessions.json")
+        sid = manager.create_session(model="test-model")
+        model_manager = Mock()
+        model_manager.generate_content.return_value = ("answer", "test-model")
+        manager.send_message(sid, "hello", model_manager)
+        manager.send_message(sid, "again", model_manager)
+
+        with patch("etzah.tools.conversation.get_session_manager", return_value=manager):
+            result = await GetConversationHistoryTool().execute({"session_id": sid, "limit": bad})
+
+        assert result.success is False
+        assert result.error == "limit must be a positive integer"

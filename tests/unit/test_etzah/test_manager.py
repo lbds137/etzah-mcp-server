@@ -1056,3 +1056,56 @@ class TestModelManagerExclusionPolicy:
         models = ModelManager(api_key="or-key").list_models()
 
         assert [m.id for m in models] == ["openai/gpt-6-sol"]
+
+
+class TestNumbersFromTheEnvironment:
+    """A bad number in a setting gives a warning and the default, not a dead server."""
+
+    @pytest.mark.parametrize("bad", ["abc", "10min", "0", "-5", "inf", "nan"])
+    def test_invalid_timeout_falls_back_to_ten_minutes(self, bad, caplog):
+        with patch.dict("os.environ", {"ETZAH_TIMEOUT": bad}, clear=True):
+            manager = ModelManager(api_key="or-key")
+
+        assert manager.timeout == 600.0
+        assert manager.cli_timeout == 600.0
+        assert "Invalid ETZAH_TIMEOUT" in caplog.text
+
+    @pytest.mark.parametrize("empty", ["", "   "])
+    def test_empty_timeout_is_unset(self, empty, caplog):
+        with patch.dict("os.environ", {"ETZAH_TIMEOUT": empty}, clear=True):
+            manager = ModelManager(api_key="or-key")
+
+        assert manager.timeout == 600.0
+        assert "Invalid" not in caplog.text
+
+    def test_timeout_is_read_in_milliseconds(self):
+        with patch.dict("os.environ", {"ETZAH_TIMEOUT": " 90000 "}, clear=True):
+            assert ModelManager(api_key="or-key").timeout == 90.0
+
+    @pytest.mark.parametrize(
+        "raw, expected, warned",
+        [
+            ("120", 120.0, False),
+            ("0", 0.0, False),  # no caching is a fair choice
+            ("", 3600.0, False),
+            ("soon", 3600.0, True),
+            ("-1", 3600.0, True),
+            ("inf", 3600.0, True),
+            ("nan", 3600.0, True),
+        ],
+    )
+    def test_cache_ttl_everywhere_it_is_read(self, raw, expected, warned, caplog):
+        from etzah.discovery.model_cache import ModelCache
+        from etzah.providers.openrouter import OpenRouterProvider
+        from etzah.providers.zai import ZaiCodingProvider
+
+        with patch.dict("os.environ", {"ETZAH_CACHE_TTL": raw}, clear=True):
+            read = [
+                OpenRouterProvider(api_key="or-key").cache_ttl,
+                ZaiCodingProvider(api_key="zai-key").cache_ttl,
+                # the cache reads the setting only when it is given no TTL of its own
+                ModelCache(api_key="or-key", ttl_seconds=0).ttl_seconds,
+            ]
+
+        assert read == [expected] * 3
+        assert ("Invalid ETZAH_CACHE_TTL" in caplog.text) is warned

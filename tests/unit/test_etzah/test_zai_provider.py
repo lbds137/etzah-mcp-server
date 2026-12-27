@@ -283,6 +283,30 @@ class TestGenerate:
         with pytest.raises(LLMProviderError, match="cut off"):
             provider.generate("Hello", model="glm-5.3")
 
+    @pytest.mark.parametrize("reasoning", [None, "", "  \n"])
+    @patch("etzah.providers.zai.OpenAI")
+    def test_reply_empty_in_both_channels_is_an_error(self, mock_openai, provider, reasoning):
+        """Test no text in content or reasoning is a failure, never an empty success."""
+        mock_openai.return_value.chat.completions.create.return_value = self.completion(
+            content="", reasoning=reasoning
+        )
+
+        with pytest.raises(LLMProviderError, match="empty reply"):
+            provider.generate("Hello", model="glm-5.3")
+
+    @pytest.mark.parametrize("finish_reason", ["length", "stop"])
+    @patch("etzah.providers.zai.OpenAI")
+    def test_finish_reason_is_carried_out(self, mock_openai, provider, finish_reason):
+        """Test the caller can tell a reply cut off at the output limit from a whole one."""
+        mock_openai.return_value.chat.completions.create.return_value = self.completion(
+            content="Partial ans", finish_reason=finish_reason
+        )
+
+        response = provider.generate("Hello", model="glm-5.3")
+
+        assert response.content == "Partial ans"
+        assert response.finish_reason == finish_reason
+
     @patch("etzah.providers.zai.OpenAI")
     def test_malformed_reply_becomes_a_provider_error(self, mock_openai, provider):
         """Test a stream with no choices at all raises a provider error, so the

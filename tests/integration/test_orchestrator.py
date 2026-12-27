@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from etzah.core.observability import MAX_LOGGED_TOOL_LEN
+from etzah.core.observability import MAX_LOGGED_TOOL_LEN, LLMCallRecord, record_llm_call
 from etzah.core.orchestrator import ConversationOrchestrator
 from etzah.core.registry import ToolRegistry
 from etzah.services.cache import ResponseCache
@@ -134,6 +134,41 @@ class TestConversationOrchestrator:
 
         assert partial.call_count == 2
         assert cache.get_stats()["size"] == 0
+
+    @pytest.mark.asyncio
+    async def test_a_cut_off_answer_is_never_cached(self, setup_orchestrator, caplog):
+        """Test a reply that hit the output limit is asked again, and logged as cut off."""
+        caplog.set_level(logging.INFO, logger="etzah.core.observability")
+        orchestrator, registry, _, cache = setup_orchestrator
+
+        class CutOffTool(MockTestTool):
+            async def execute(self, parameters: dict[str, Any]) -> ToolOutput:
+                self.call_count += 1
+                record_llm_call(
+                    LLMCallRecord(
+                        model="openai/gpt-6-sol",
+                        route="openrouter",
+                        duration_ms=1.0,
+                        result="ok",
+                        truncated=True,
+                    )
+                )
+                return ToolOutput(success=True, result="Partial ans")
+
+        cut_off = CutOffTool("cut_off_tool")
+        registry._tools["cut_off_tool"] = cut_off
+
+        await orchestrator.execute_tool("cut_off_tool", {"q": 1})
+        await orchestrator.execute_tool("cut_off_tool", {"q": 1})
+
+        assert cut_off.call_count == 2
+        assert cache.get_stats()["size"] == 0
+        logged = [
+            json.loads(rec.getMessage()[len("tool_call ") :])
+            for rec in caplog.records
+            if rec.getMessage().startswith("tool_call ")
+        ]
+        assert [entry.get("truncated") for entry in logged] == [True, True]
 
     @pytest.mark.asyncio
     async def test_tools_that_do_not_opt_in_are_never_cached(self, setup_orchestrator):

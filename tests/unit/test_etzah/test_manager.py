@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from etzah.core.observability import tool_call_trace
 from etzah.manager import ModelManager
 from etzah.providers.base import (
     LLMProviderError,
@@ -835,3 +836,53 @@ class TestModelManagerCliAndPrivacyRouting:
         assert [m.id for m in models] == ["openai/gpt-5"]
         assert cache.get_model("x-ai/grok-4") is None
         assert cache.get_model("openai/gpt-5") is not None
+
+
+class TestModelManagerCutOffReplies:
+    """Tests for replies that stopped at the model's output limit."""
+
+    CUT_OFF_NOTE = "cut off at the output limit, the answer is incomplete"
+
+    @patch("etzah.manager.OpenRouterProvider")
+    def test_cut_off_reply_is_flagged_in_the_label_and_the_trace(self, provider_class):
+        """Test a reply with finish_reason "length" is never passed off as whole."""
+        provider_class.return_value.generate.return_value = LLMResponse(
+            content="Partial ans", model="openai/gpt-6-sol", finish_reason="length"
+        )
+
+        with tool_call_trace() as trace:
+            content, model_used = ModelManager(api_key="or-key").generate_content("Hi")
+
+        assert content == "Partial ans"
+        assert model_used == f"openai/gpt-6-sol · {self.CUT_OFF_NOTE}"
+        assert [record.truncated for record in trace.snapshot()] == [True]
+
+    @patch("etzah.manager.OpenRouterProvider")
+    def test_whole_reply_carries_no_cut_off_note(self, provider_class):
+        """Test a reply that finished normally keeps its plain label."""
+        provider_class.return_value.generate.return_value = LLMResponse(
+            content="Whole answer", model="openai/gpt-6-sol", finish_reason="stop"
+        )
+
+        with tool_call_trace() as trace:
+            _, model_used = ModelManager(api_key="or-key").generate_content("Hi")
+
+        assert model_used == "openai/gpt-6-sol"
+        assert [record.truncated for record in trace.snapshot()] == [False]
+
+    @patch("etzah.manager.ZaiCodingProvider")
+    @patch("etzah.manager.OpenRouterProvider")
+    def test_cut_off_note_follows_the_route_note(self, _openrouter_class, zai_class):
+        """Test the note is added on the plan route too, after the route."""
+        zai = zai_class.return_value
+        zai.resolve.return_value = "glm-5.3"
+        zai.generate.return_value = LLMResponse(
+            content="Partial ans", model="z-ai/glm-5.3", finish_reason="length"
+        )
+
+        with patch.dict("os.environ", {"ZAI_CODING_API_KEY": "zai-key"}):
+            _, model_used = ModelManager(api_key="or-key").generate_content(
+                "Hi", model="z-ai/glm-5.3"
+            )
+
+        assert model_used == f"z-ai/glm-5.3 · Z.ai plan · {self.CUT_OFF_NOTE}"

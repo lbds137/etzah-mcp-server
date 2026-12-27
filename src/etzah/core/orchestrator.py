@@ -85,6 +85,7 @@ class ConversationOrchestrator:
                     output = await tool.execute(parameters)
                     elapsed_ms = (time.monotonic() - call_started) * 1000
                     output.execution_time_ms = elapsed_ms
+                    records = trace.snapshot()
                     (
                         traced_model,
                         traced_route,
@@ -92,12 +93,19 @@ class ConversationOrchestrator:
                         any_private,
                         traced_error_type,
                         calls,
-                    ) = summarize_trace(trace.snapshot())
+                    ) = summarize_trace(records)
                     if output.model_used is None and traced_model is not None:
                         output.model_used = traced_model
+                    # Any reply that stopped at the output limit makes the result partial
+                    truncated = any(record.truncated for record in records)
 
                     # A tool can veto caching one result, e.g. a partial one
-                    if cache_key and output.success and output.metadata.get("cacheable", True):
+                    if (
+                        cache_key
+                        and output.success
+                        and not truncated
+                        and output.metadata.get("cacheable", True)
+                    ):
                         self.cache.set(cache_key, output)
 
                     self.total_executions += 1
@@ -149,6 +157,7 @@ class ConversationOrchestrator:
             private_only=req_private_only or any_private,
             error_type=traced_error_type if not output.success else None,
             calls=calls,
+            truncated=truncated,
         )
 
         return output

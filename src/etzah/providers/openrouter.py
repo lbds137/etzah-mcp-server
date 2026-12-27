@@ -118,7 +118,19 @@ class OpenRouterProvider(LLMProvider):
                 **kwargs,
             )
 
-            content = response.choices[0].message.content or ""
+            if not response.choices:
+                # OpenRouter can answer 200 with an error body and no choices
+                raise LLMProviderError(
+                    "malformed reply: no choices", provider=self.name, model=model_id
+                )
+            choice = response.choices[0]
+            content = choice.message.content or ""
+            finish_reason = choice.finish_reason if isinstance(choice.finish_reason, str) else None
+            if not content.strip():
+                limit_note = " (cut off at the output limit)" if finish_reason == "length" else ""
+                raise LLMProviderError(
+                    f"empty reply from the model{limit_note}", provider=self.name, model=model_id
+                )
             usage = {}
             if response.usage:
                 usage = {
@@ -136,6 +148,7 @@ class OpenRouterProvider(LLMProvider):
                 model=served_model,
                 usage=usage,
                 metadata={"id": response.id, "created": response.created},
+                finish_reason=finish_reason,
             )
 
         except Exception as e:

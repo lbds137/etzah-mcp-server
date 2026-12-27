@@ -300,6 +300,10 @@ class ZaiCodingProvider(LLMProvider):
                 )
             # GLM sometimes returns the whole reply in the reasoning channel
             content = reasoning
+            if not content.strip():
+                raise LLMProviderError(
+                    "empty reply from the model", provider=self.name, model=model
+                )
 
         usage = {}
         if usage_obj:
@@ -317,6 +321,7 @@ class ZaiCodingProvider(LLMProvider):
             model=served,
             usage=usage,
             metadata={"id": reply_id, "created": created, "route": self.name},
+            finish_reason=finish_reason if isinstance(finish_reason, str) else None,
         )
 
     def _classify_error(self, error: Exception, model: str) -> LLMProviderError:

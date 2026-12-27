@@ -655,3 +655,11 @@ class TestConversationsBelongToAProjectFolder:
         listed = await ListConversationsTool().execute({})
 
         assert "(1 in this project folder; 2/20 in the shared store)" in listed.result
+
+
+def test_system_prompt_description_says_how_it_is_sent():
+    """It travels as text at the top of the prompt, not as a system-role message."""
+    description = StartConversationTool().input_schema["properties"]["system_prompt"]["description"]
+
+    assert "'System: ...' text" in description
+    assert "not as a separate system-role message" in description

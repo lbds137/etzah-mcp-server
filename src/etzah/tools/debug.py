@@ -28,7 +28,8 @@ class DebugTool(MCPTool):
         return (
             "Analyze an error or bug with structured hypothesis generation. "
             "Provides ranked probable causes, verification steps, and recommended next actions. "
-            "Tracks previous attempts to prevent circular debugging."
+            "Pass the fixes already tried in previous_attempts so they are not suggested "
+            "again; the tool keeps no history of its own."
         )
 
     @property
@@ -61,8 +62,9 @@ class DebugTool(MCPTool):
                 "session_id": {
                     "type": "string",
                     "description": (
-                        "Optional session ID from start_conversation to track "
-                        "debugging history across multiple debug calls"
+                        "Optional session ID from start_conversation: its last turns are "
+                        "added to the prompt as context and its model is used. The debug "
+                        "exchange is not added to that conversation."
                     ),
                 },
                 "model": {

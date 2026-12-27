@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### Key Features
 - **Multi-Model Support**: Hundreds of models via OpenRouter, plus GLM on the Z.ai coding plan
-- **Dynamic Model Discovery**: List and filter available models by provider, capability, or pricing
+- **Dynamic Model Discovery**: List available models with their prices, filtered by provider, capability, or free tier
 - **Per-Request Model Override**: Use different models for different tasks
 - **Multiple Collaboration Tools**: Code review, debugging, refactoring, brainstorming, test generation, explanations, multi-turn conversations
 - **Response Caching**: Tools whose answer depends only on their input opt in (`is_cacheable`); the key includes the model

@@ -1300,3 +1300,20 @@ class TestLogFiles:
         assert handler.mode == "a"
         # The main log keeps the line too
         assert "tool_call" in (configured / "etzah-mcp-server.log").read_text()
+
+
+def test_credentials_dir_set_in_the_launcher_env_file_is_used(tmp_path, monkeypatch):
+    """The README says where ETZAH_CREDENTIALS_DIR may be set: .env loads first."""
+    (tmp_path / ".env").write_text(f"ETZAH_CREDENTIALS_DIR={tmp_path / 'elsewhere'}\n")
+    monkeypatch.setattr("etzah.main.sys.argv", [str(tmp_path / "launcher.py")])
+    monkeypatch.delenv("ETZAH_CREDENTIALS_DIR", raising=False)
+
+    server = object.__new__(EtzahMCPServer)
+    try:
+        server._load_env_file()
+        with patch("etzah.main.load_credentials") as load:
+            server._load_credentials()
+
+        assert load.call_args.args == (str(tmp_path / "elsewhere"),)
+    finally:
+        os.environ.pop("ETZAH_CREDENTIALS_DIR", None)

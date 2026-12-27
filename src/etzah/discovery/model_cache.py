@@ -6,7 +6,7 @@ import time
 
 import httpx
 
-from etzah.providers.base import ModelInfo
+from etzah.providers.base import ModelInfo, env_number
 from etzah.providers.cli_sub import is_excluded_model
 
 logger = logging.getLogger(__name__)
@@ -38,7 +38,7 @@ class ModelCache:
             timeout: Request timeout in seconds for fetching models.
         """
         self.api_key = api_key or os.getenv("OPENROUTER_API_KEY")
-        self.ttl_seconds = ttl_seconds or float(os.getenv("ETZAH_CACHE_TTL", "3600"))
+        self.ttl_seconds = ttl_seconds or env_number("ETZAH_CACHE_TTL", 3600, allow_zero=True)
         self.timeout = timeout
 
         self._models: list[ModelInfo] = []

@@ -84,6 +84,7 @@ class ListModelsTool(MCPTool):
                 },
                 "limit": {
                     "type": "integer",
+                    "minimum": 1,
                     "description": "Maximum number of models to return",
                     "default": 20,
                 },
@@ -99,7 +100,12 @@ class ListModelsTool(MCPTool):
             capability = parameters.get("capability")
             free_only = parameters.get("free_only", False)
             search = parameters.get("search")
-            limit = parameters.get("limit", 20)
+            limit = parameters.get("limit")
+            if limit is None:
+                limit = 20
+            # 0 or null used to mean "no limit": the whole catalogue, hundreds of lines
+            if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+                return ToolOutput(success=False, error="limit must be a positive integer")
 
             manager = get_model_manager()
             if not manager:

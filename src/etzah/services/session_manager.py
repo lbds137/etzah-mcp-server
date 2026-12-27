@@ -708,7 +708,8 @@ class SessionManager:
 
         Args:
             session_id: The session ID
-            limit: Optional limit on number of turns to return
+            limit: Optional limit on number of turns to return, the latest
+                ones. A limit below 1 is refused
 
         Returns:
             List of message dicts with role and content
@@ -719,7 +720,11 @@ class SessionManager:
             raise ValueError(f"Session {session_id} not found")
 
         turns = session.turns
-        if limit:
+        if limit is not None:
+            # turns[-0:] is everything and turns[3:] (limit -3) is all but the
+            # first three: neither is "the last N"
+            if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+                raise ValueError("limit must be a positive integer")
             turns = turns[-limit:]
 
         return [{"role": t.role, "content": t.content} for t in turns]

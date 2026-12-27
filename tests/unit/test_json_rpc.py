@@ -397,3 +397,29 @@ def test_handler_registration_is_logged_at_debug_not_info(caplog):
 
     lines = [r for r in caplog.records if "Registering handler for method: ping" in r.getMessage()]
     assert [r.levelno for r in lines] == [logging.DEBUG]
+
+
+@pytest.mark.parametrize(
+    "message, reason",
+    [
+        ('[{"jsonrpc": "2.0", "id": 1, "method": "ping"}]', "batch requests are not supported"),
+        ("[]", "batch requests are not supported"),
+        ("5", "a request must be a JSON object"),
+        ('"ping"', "a request must be a JSON object"),
+        ("null", "a request must be a JSON object"),
+    ],
+)
+def test_a_message_that_is_not_an_object_is_an_invalid_request(message, reason):
+    """-32600 with a null id, not the -32603 of a crash inside the server."""
+    server = JsonRpcServer("test-server")
+    handler = MagicMock()
+    server.register_handler("ping", handler)
+
+    result = server._process_request(message)
+
+    assert result == {
+        "jsonrpc": "2.0",
+        "id": None,
+        "error": {"code": -32600, "message": f"Invalid request: {reason}"},
+    }
+    handler.assert_not_called()

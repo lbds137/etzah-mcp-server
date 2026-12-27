@@ -23,6 +23,7 @@ from .base import (
     ModelNotFoundError,
     ProviderTimeoutError,
     RateLimitError,
+    env_number,
     sdk_env_hidden,
 )
 
@@ -79,7 +80,9 @@ class ZaiCodingProvider(LLMProvider):
         self.api_key = api_key or os.getenv("ZAI_CODING_API_KEY")
         self.timeout = timeout
         self.cache_ttl = (
-            cache_ttl if cache_ttl is not None else float(os.getenv("ETZAH_CACHE_TTL", "3600"))
+            cache_ttl
+            if cache_ttl is not None
+            else env_number("ETZAH_CACHE_TTL", 3600, allow_zero=True)
         )
         self._client: OpenAI | None = None
         self._models: list[dict[str, Any]] = []

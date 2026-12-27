@@ -285,3 +285,29 @@ class TestListModelsPrices:
         description = ListModelsTool().description
         assert "free tier" in description
         assert "price per 1M tokens where known" in description
+
+
+class TestListModelsLimit:
+    """A limit that is not a positive integer used to list the whole catalogue."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", [0, -1, "5", 2.5, True])
+    async def test_a_limit_that_is_not_a_positive_integer_is_refused(self, server, manager, bad):
+        result = await ListModelsTool().execute({"limit": bad})
+
+        assert result.success is False
+        assert result.error == "limit must be a positive integer"
+
+    @pytest.mark.asyncio
+    async def test_a_null_limit_is_the_default_of_twenty(self, server, manager):
+        manager.list_models.return_value = [
+            ModelInfo(id=f"somevendor/model-{n}", name="m", provider="somevendor", context_length=1)
+            for n in range(25)
+        ]
+
+        result = await ListModelsTool().execute({"limit": None})
+
+        assert len(_model_lines(result.result)) == 20
+
+    def test_schema_states_the_minimum(self):
+        assert ListModelsTool().input_schema["properties"]["limit"]["minimum"] == 1

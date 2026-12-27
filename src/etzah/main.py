@@ -157,9 +157,12 @@ def _tool_error(request_id: Any, message: str) -> dict[str, Any]:
     and the error text as content. It is NOT a JSON-RPC error — those are
     reserved for protocol-level failures.
     """
+    # Some tools already start their error with "Error:"; say it once
+    if not message.startswith("Error:"):
+        message = f"Error: {message}"
     return create_result_response(
         request_id,
-        {"content": [{"type": "text", "text": f"Error: {message}"}], "isError": True},
+        {"content": [{"type": "text", "text": message}], "isError": True},
     )
 
 

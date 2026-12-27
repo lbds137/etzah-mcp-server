@@ -760,3 +760,25 @@ def test_app_attribution_headers_are_kept():
 
     assert sent["x-title"] == "etzah-mcp"
     assert sent["http-referer"] == "https://github.com/lbds137/etzah-mcp"
+
+
+@pytest.mark.parametrize(
+    "architecture, vision",
+    [
+        ({"modality": "text+image->text"}, True),
+        ({"modality": "text+image+file->text"}, True),
+        ({"modality": "text+image+file+audio+video->text"}, True),
+        ({"input_modalities": ["text", "image", "file"], "modality": "text->text"}, True),
+        ({"input_modalities": ["text"], "modality": "text+image->text"}, False),
+        ({"modality": "text->text"}, False),
+        ({"modality": "text->text+image"}, False),  # it draws images; it does not read them
+        ({"modality": None}, False),
+        ({}, False),
+        (None, False),
+    ],
+)
+def test_vision_tag_follows_what_the_model_accepts(architecture, vision):
+    """Most vision models also take files, so the exact-string match missed them."""
+    info = ModelInfo.from_openrouter({"id": "somevendor/model-a", "architecture": architecture})
+
+    assert ("vision" in info.capabilities) is vision

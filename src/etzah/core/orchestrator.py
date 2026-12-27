@@ -17,6 +17,64 @@ from .registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
 
+# JSON Schema type name -> (Python types, wording for the error)
+_JSON_TYPES: dict[str, tuple[tuple[type, ...], str]] = {
+    "string": ((str,), "a string"),
+    "integer": ((int,), "an integer"),
+    "number": ((int, float), "a number"),
+    "boolean": ((bool,), "a boolean"),
+    "array": ((list,), "an array"),
+    "object": ((dict,), "an object"),
+}
+
+
+def _wanted_instead(value: Any, type_name: Any) -> str | None:
+    """'a string' when the value is not of that schema type, else None.
+
+    A type name this check does not know accepts anything.
+    """
+    known = _JSON_TYPES.get(type_name) if isinstance(type_name, str) else None
+    if known is None:
+        return None
+    python_types, wording = known
+    # bool is an int in Python, not in JSON
+    wrong = isinstance(value, bool) and type_name != "boolean"
+    return wording if wrong or not isinstance(value, python_types) else None
+
+
+def parameter_error(schema: Any, parameters: dict[str, Any]) -> str | None:
+    """The first way the arguments break the tool's schema, or None.
+
+    Checks what the tools rely on and no more: the type of each top-level
+    argument, the type of an array's items, and `minimum`. null counts as
+    "not given". Tools keep their own checks for everything else.
+    """
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    if not isinstance(properties, dict):
+        return None
+    for name, spec in properties.items():
+        value = parameters.get(name)
+        if value is None or not isinstance(spec, dict):
+            continue
+        wanted = _wanted_instead(value, spec.get("type"))
+        if wanted:
+            return f"'{name}' must be {wanted}"
+        items = spec.get("items")
+        if isinstance(value, list) and isinstance(items, dict):
+            for item in value:
+                wanted = _wanted_instead(item, items.get("type"))
+                if wanted:
+                    return f"every item of '{name}' must be {wanted}"
+        minimum = spec.get("minimum")
+        if (
+            isinstance(minimum, int | float)
+            and isinstance(value, int | float)
+            and not isinstance(value, bool)
+            and value < minimum
+        ):
+            return f"'{name}' must be at least {minimum}"
+    return None
+
 
 class ConversationOrchestrator:
     """Runs tools for the server, with caching and execution counts."""
@@ -78,6 +136,13 @@ class ConversationOrchestrator:
                 output.tool_name = tool_name
                 self._log_early_error(tool_name, call_started, "InvalidParameter")
                 return output
+
+        problem = parameter_error(tool.input_schema, parameters)
+        if problem:
+            output = ToolOutput(success=False, error=problem)
+            output.tool_name = tool_name
+            self._log_early_error(tool_name, call_started, "InvalidParameter")
+            return output
 
         cached_result: ToolOutput | None = None
         with tool_call_trace() as trace:

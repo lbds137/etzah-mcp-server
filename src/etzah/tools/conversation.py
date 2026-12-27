@@ -440,6 +440,7 @@ class GetConversationHistoryTool(MCPTool):
                 },
                 "limit": {
                     "type": "integer",
+                    "minimum": 1,
                     "description": "Limit to last N turns (optional)",
                 },
             },

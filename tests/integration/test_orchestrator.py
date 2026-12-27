@@ -425,3 +425,85 @@ class TestConversationOrchestrator:
             str(long_non_str)[:MAX_LOGGED_TOOL_LEN],
             "InvalidParameter",
         )
+
+
+class TypedTool(MockTestTool):
+    """A tool whose schema names types, as the real tools' schemas do."""
+
+    @property
+    def input_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "model": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1},
+                "ratio": {"type": "number"},
+                "flag": {"type": "boolean"},
+                "items": {"type": "array", "items": {"type": "string"}},
+                "anything": {"description": "no type given"},
+            },
+        }
+
+
+class TestArgumentTypes:
+    """Arguments of the wrong JSON type are refused before the tool runs."""
+
+    @pytest.fixture
+    def run(self):
+        registry = ToolRegistry()
+        tool = TypedTool("typed", cacheable=False)
+        registry._tools["typed"] = tool
+        orchestrator = ConversationOrchestrator(
+            tool_registry=registry, model_manager=create_mock_model_manager()
+        )
+
+        async def call(parameters):
+            return await orchestrator.execute_tool("typed", parameters), tool
+
+        return call
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "parameters, error",
+        [
+            ({"model": 5}, "'model' must be a string"),
+            ({"model": ["a"]}, "'model' must be a string"),
+            ({"limit": "3"}, "'limit' must be an integer"),
+            ({"limit": 2.5}, "'limit' must be an integer"),
+            ({"limit": True}, "'limit' must be an integer"),
+            ({"limit": 0}, "'limit' must be at least 1"),
+            ({"limit": -3}, "'limit' must be at least 1"),
+            ({"ratio": "high"}, "'ratio' must be a number"),
+            ({"ratio": False}, "'ratio' must be a number"),
+            ({"flag": "yes"}, "'flag' must be a boolean"),
+            ({"flag": 1}, "'flag' must be a boolean"),
+            ({"items": "one"}, "'items' must be an array"),
+            ({"items": ["one", 2]}, "every item of 'items' must be a string"),
+        ],
+    )
+    async def test_wrong_type_is_refused_before_the_tool_runs(self, run, parameters, error, caplog):
+        with caplog.at_level(logging.INFO, logger="etzah.core.observability"):
+            output, tool = await run(parameters)
+
+        assert output.success is False
+        assert output.error == error
+        assert tool.call_count == 0
+        assert '"error_type":"InvalidParameter"' in caplog.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "parameters",
+        [
+            {},
+            {"model": "vendor/model", "limit": 1, "ratio": 2, "flag": False, "items": []},
+            {"ratio": 0.5, "items": ["a", "b"]},
+            # null means "not given": tools read arguments with .get()
+            {"model": None, "limit": None, "items": None},
+            {"anything": 5, "not_in_the_schema": {"x": 1}},
+        ],
+    )
+    async def test_well_typed_arguments_reach_the_tool(self, run, parameters):
+        output, tool = await run(parameters)
+
+        assert output.success is True
+        assert tool.call_count == 1

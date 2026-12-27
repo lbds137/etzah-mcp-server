@@ -19,6 +19,34 @@ make install-dev
 make test
 ```
 
+## Project Structure
+
+```
+etzah-mcp-server/
+├── src/etzah/
+│   ├── main.py           # EtzahMCPServer entry point
+│   ├── manager.py        # ModelManager: picks the route for each call
+│   ├── credentials.py    # Decrypts stored API keys on first use
+│   ├── providers/        # OpenRouter, Z.ai coding plan, local CLIs
+│   ├── discovery/        # Model registry, filtering and caching
+│   ├── tools/            # The MCP tools
+│   ├── core/             # Tool registry and orchestrator
+│   └── services/         # Response cache and conversation sessions
+├── tests/
+├── scripts/              # install.sh, set-secret.sh, check_models.py
+└── launcher.py           # Entry point the installed server runs
+```
+
+## Installing Your Changes
+
+```bash
+./scripts/install.sh
+```
+
+The script installs the commit you have checked out into the server's own environment (`~/.claude-mcp-servers/etzah/.venv`), next to `launcher.py`, and writes that commit to `INSTALLED` there. Uncommitted changes are left out, with a warning, so commit first.
+
+The install is a snapshot: switching branches in the repository doesn't change the running server. To roll back, check out the earlier commit and run the script again. Then reconnect the server in each open Claude Code session (`/mcp` → etzah → Reconnect).
+
 ## Development Tools
 
 ### Available Make Commands
@@ -87,12 +115,7 @@ make pre-commit
 - **Merge conflict** detection
 - **ruff** linting and formatting
 
-The machine-installed push-gate hook owns the push: it checks the cloud-suite
-green stamp for the exact pushed tree; ruff, mypy and pytest run in the cloud
-suite and CI. That gate is machine-local to this repo's maintainers — a fresh
-clone has neither the hook nor the cloud suite, so public contributors are
-gated by CI on their pull requests (plus pre-commit's checks at commit time
-once installed by `make install-dev`).
+These checks and the tests also run in CI on every pull request.
 
 ### Testing
 

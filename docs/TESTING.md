@@ -25,12 +25,11 @@ No test calls a real model: every provider call is mocked. To check the real
 thing end to end, run the server from source and drive it over stdio (see
 `docs/DEVELOPMENT.md`, Debugging Tips).
 
-## Gates
+## Checks on a Pull Request
 
-The machine-installed push-gate hook owns the push (it checks the cloud-suite
-green stamp); ruff, mypy and the full suite run in the cloud suite and CI
-(Python 3.12 and 3.13). A push or merge with a failing gate doesn't go out.
-That gate is machine-local to this repo's maintainers: a fresh clone has
-neither the hook nor the cloud suite, and public contributors are gated by CI
-on their pull requests (plus pre-commit's checks at commit time once installed
-by `make install-dev`).
+CI runs ruff, mypy and the full suite on Python 3.12 and 3.13. A pull request
+with a failing check is not merged.
+
+`tests/unit/test_docs.py` compares the documentation with the code: every tool
+must be in the README's tables, and every setting the code reads must be in
+`docs/configuration.md`.

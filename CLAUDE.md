@@ -44,7 +44,7 @@ All 11 LLM-calling tools (`ask`, `code_review`, `debug`, `refactor`, `explain`, 
 
 ### Using Model Override
 
-All tools support an optional `model` parameter to override the default model:
+Tools that give one model's answer, such as `ask` and `code_review`, take an optional `model` parameter:
 
 ```python
 # Use a specific model for a code review
@@ -70,7 +70,7 @@ with `pnpm backlog task create` (run `pnpm install` once for the CLI) and
 dispositions recorded per the `seyag:backlog-md` skill, opted in via the
 `SYG_TRACKING_SURFACE=backlog-md` env pin in `.claude/settings.json`
 (ec1f0e5, 2026-11-19).
-The old `docs/IMPROVEMENT_IDEAS.md` is a pointer; its history is in git.
+`docs/IMPROVEMENT_IDEAS.md` is a pointer for visitors; its history is in git.
 
 ### 2. Deploying Changes
 ```bash
@@ -97,7 +97,7 @@ The owner doesn't read diffs; the pre-push hook and CI are the gates.
 - `main` carries two GitHub rulesets (split 2026-12-19). "Protect main: history" (`.github/rulesets/main-history.json`) blocks force-pushes, deletion and merge commits and has no bypass, so it applies to everyone. "Protect main" (`.github/rulesets/main.json`) requires the PR and those checks and has one bypass, the repository admin role, added for the backlog-only commit. A bypass cannot be limited to a path, so GitHub lets an admin identity skip the PR and the checks on any push or merge. What refuses other direct pushes to `main` is Seyag's pre-push hook, on this machine only.
 - Code changes over ~5 lines go through delegation (§ 5); docs and CLAUDE.md edits stay inline
   with the driver (owner's ruling 2026-09-25). Delegated units always get the fresh-context
-  review. Delegation decides who writes the diff, and every code diff ships by PR as above.
+  review. Delegation decides who writes the diff, and every non-backlog diff ships by PR as above.
 
 ### 5. Delegation
 This repo has adopted the harness `delegation` skill: the driver grounds and specs each unit,
@@ -370,7 +370,7 @@ vim ~/.claude-mcp-servers/etzah/.env     # Optional settings (default model, TTL
 ## Important Notes
 
 1. **Multi-model collaboration** - Use different models for different tasks
-2. **Model override** - All tools support optional `model` parameter
+2. **Model override** - Tools that give one model's answer take an optional `model` parameter
 3. **OpenRouter pricing** - Some models are free, others are paid
 4. **Updates require a reconnect** - Run `scripts/install.sh`, then `/mcp` → etzah → Reconnect
 

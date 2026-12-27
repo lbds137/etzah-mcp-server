@@ -77,6 +77,78 @@ KEY_RETRY_COOLDOWN_SECONDS = 30
 # %(process)d keeps interleaved server starts distinguishable in the log
 LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(process)d - %(message)s"
 
+LOG_FILE_NAME = "etzah-mcp-server.log"
+# One line per tool call (route, fallback, tokens). Kept apart from the main
+# log, which every server process rotates and fills with start-up lines.
+TOOL_CALL_LOG_NAME = "tool-calls.log"
+
+
+def _make_private(path: str, mode: int) -> None:
+    """Best effort: the logs name models and routes, so only their owner reads them."""
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
+def _create_private_file(path: str) -> None:
+    """Create the file owner-only if it is missing, and close an existing one to others."""
+    try:
+        os.close(os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600))
+    except OSError:
+        return
+    _make_private(path, 0o600)
+
+
+class _PrivateRotatingFileHandler(RotatingFileHandler):
+    """A rotating log whose file is owner-only, also the new one after a rotation."""
+
+    def _open(self):
+        _create_private_file(self.baseFilename)
+        return super()._open()
+
+
+def _configure_logging(log_dir: str) -> str:
+    """Log to stderr and to owner-only files in log_dir; returns the main log's path."""
+    os.makedirs(log_dir, mode=0o700, exist_ok=True)
+    _make_private(log_dir, 0o700)
+    log_file = os.path.join(log_dir, LOG_FILE_NAME)
+
+    handlers: list[logging.Handler] = [
+        logging.StreamHandler(sys.stderr),
+        _PrivateRotatingFileHandler(
+            log_file,
+            mode="a",
+            encoding="utf-8",
+            maxBytes=10 * 1024 * 1024,  # 10MB
+            backupCount=5,  # Keep 5 backup files
+        ),
+    ]
+
+    # Use DEBUG level if ETZAH_DEBUG env var is set, otherwise INFO
+    log_level = logging.DEBUG if os.getenv("ETZAH_DEBUG") else logging.INFO
+    logging.basicConfig(
+        level=log_level,
+        format=LOG_FORMAT,
+        handlers=handlers,
+        force=True,  # Ensure logging is configured even if already configured elsewhere
+    )
+
+    # The tool_call lines also go to a plain append-only file that nothing
+    # rotates, so they stay a record of which route answered and what fell back
+    tool_calls_file = os.path.join(log_dir, TOOL_CALL_LOG_NAME)
+    _create_private_file(tool_calls_file)
+    try:
+        tool_calls = logging.FileHandler(tool_calls_file, mode="a", encoding="utf-8")
+    except OSError as e:
+        # The main log still carries the lines; a second file must not stop the server
+        logger.warning(f"Tool calls are not recorded in {tool_calls_file}: {e}")
+        return log_file
+    tool_calls.setFormatter(logging.Formatter(LOG_FORMAT))
+    tool_calls.addFilter(lambda record: record.getMessage().startswith("tool_call "))
+    logging.getLogger("etzah.core.observability").addHandler(tool_calls)
+    return log_file
+
 
 def _tool_error(request_id: Any, message: str) -> dict[str, Any]:
     """Build a tools/call result that signals a tool-level failure.
@@ -543,35 +615,7 @@ class EtzahMCPServer:
 
 def main():
     """Main entry point."""
-    # Create logs directory if it doesn't exist
-    log_dir = os.path.expanduser("~/.claude-mcp-servers/etzah/logs")
-    os.makedirs(log_dir, exist_ok=True)
-
-    # Configure logging with both stderr and file output
-    log_file = os.path.join(log_dir, "etzah-mcp-server.log")
-
-    # Create handlers
-    handlers: list[logging.Handler] = [
-        logging.StreamHandler(sys.stderr),
-        RotatingFileHandler(
-            log_file,
-            mode="a",
-            encoding="utf-8",
-            maxBytes=10 * 1024 * 1024,  # 10MB
-            backupCount=5,  # Keep 5 backup files
-        ),
-    ]
-
-    # Configure logging
-    # Use DEBUG level if ETZAH_DEBUG env var is set, otherwise INFO
-    log_level = logging.DEBUG if os.getenv("ETZAH_DEBUG") else logging.INFO
-    logging.basicConfig(
-        level=log_level,
-        format=LOG_FORMAT,
-        handlers=handlers,
-        force=True,  # Ensure logging is configured even if already configured elsewhere
-    )
-
+    log_file = _configure_logging(os.path.expanduser("~/.claude-mcp-servers/etzah/logs"))
     logger.info(f"Logging to file: {log_file}")
 
     try:

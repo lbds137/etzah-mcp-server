@@ -73,10 +73,40 @@ class TestToolRegistry:
         registry.register_tool_class(BadNameTool)
 
         assert registry.list_tools() == []
+        # Neither half is written: a reorder that stores the class before the
+        # name is read would leave an entry here
+        assert registry._tool_classes == {}
         assert any(
             r.levelno == logging.ERROR and "Failed to register tool" in r.getMessage()
             for r in caplog.records
         )
+
+    def test_register_tool_class_logs_and_skips_when_the_constructor_fails(self, caplog):
+        """A tool that cannot be built is logged by class name and not registered."""
+
+        class BrokenInitTool(MockTool):
+            def __init__(self):
+                raise RuntimeError("boom")
+
+        registry = ToolRegistry()
+        registry.register_tool_class(BrokenInitTool)
+        registry.register_tool_class(MockTool)
+
+        assert registry.list_tools() == ["mock_tool"]
+        assert list(registry._tool_classes) == ["mock_tool"]
+        assert any(
+            r.levelno == logging.ERROR
+            and "Failed to register tool BrokenInitTool: boom" in r.getMessage()
+            for r in caplog.records
+        )
+
+    def test_registration_is_logged_at_debug_not_info(self, caplog):
+        """One INFO line per tool on every start buried the log's useful lines."""
+        with caplog.at_level(logging.DEBUG, logger="etzah.core.registry"):
+            ToolRegistry().register_tool_class(MockTool)
+
+        registered = [r for r in caplog.records if "Registered tool: mock_tool" in r.getMessage()]
+        assert [r.levelno for r in registered] == [logging.DEBUG]
 
     def test_discover_tools_finds_the_real_tools(self):
         """Test discovery from source registers every concrete tool."""

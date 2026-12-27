@@ -105,18 +105,90 @@ class TestStartConversationTool:
         assert "required" in result.error.lower()
 
     @pytest.mark.asyncio
-    async def test_execute_invalid_message_survives_end_session_valueerror(self, tool):
-        """A ValueError from end_session cleanup must not mask the tool's error output."""
+    @pytest.mark.parametrize("bad_message", ["   ", "", 7, ["hello"]])
+    async def test_invalid_first_message_is_refused_before_a_session_exists(
+        self, tool, bad_message
+    ):
+        """Creating a session can evict someone else's: validate the input first."""
         session_manager = Mock()
-        session_manager.create_session.return_value = "sess_test1"
-        session_manager.end_session.side_effect = ValueError("Session sess_test1 not found")
 
-        with patch("etzah.tools.conversation.get_session_manager", return_value=session_manager):
-            result = await tool.execute({"model": "test-model", "initial_message": "   "})
+        with (
+            patch("etzah.tools.conversation.get_session_manager", return_value=session_manager),
+            patch("etzah.tools.conversation.get_model_manager", return_value=Mock()),
+        ):
+            result = await tool.execute({"model": "test-model", "initial_message": bad_message})
 
         assert result.success is False
         assert result.error == "initial_message must be a non-empty string"
-        session_manager.end_session.assert_called_once_with("sess_test1")
+        session_manager.create_session.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_missing_model_manager_is_refused_before_a_session_exists(self, tool):
+        """A first message that cannot be sent must not cost anyone a conversation."""
+        session_manager = Mock()
+
+        with (
+            patch("etzah.tools.conversation.get_session_manager", return_value=session_manager),
+            patch("etzah.tools.conversation.get_model_manager", return_value=None),
+        ):
+            result = await tool.execute({"model": "test-model", "initial_message": "hello"})
+
+        assert result.success is False
+        assert result.error == "Model manager not available"
+        session_manager.create_session.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_invalid_first_message_at_capacity_evicts_nothing(self, tool, monkeypatch):
+        """The full store keeps every conversation when the new one is refused."""
+        import etzah.tools.conversation as conv_module
+        from etzah.services.session_manager import SessionManager
+
+        manager = SessionManager(max_sessions=1)
+        kept = manager.create_session(model="test-model")
+        monkeypatch.setattr(conv_module, "_session_manager", manager)
+
+        with patch("etzah.tools.conversation.get_model_manager", return_value=Mock()):
+            result = await tool.execute({"model": "test-model", "initial_message": "  "})
+
+        assert result.success is False
+        assert list(manager.sessions) == [kept]
+
+    @pytest.mark.asyncio
+    async def test_first_reply_shows_the_route_that_answered(self, tool):
+        """The first reply names its route like every later one does."""
+        session_manager = Mock()
+        session_manager.create_session.return_value = "sess_route"
+        session_manager.send_message.return_value = (
+            "the answer",
+            "glm-5.3 · OpenRouter (Z.ai failed: quota window exhausted)",
+        )
+
+        with (
+            patch("etzah.tools.conversation.get_session_manager", return_value=session_manager),
+            patch("etzah.tools.conversation.get_model_manager", return_value=Mock()),
+        ):
+            result = await tool.execute({"model": "glm-5.3", "initial_message": "hello"})
+
+        assert result.success is True
+        assert (
+            "[Model: glm-5.3 · OpenRouter (Z.ai failed: quota window exhausted)]" in result.result
+        )
+        assert result.result.index("the answer") < result.result.index("[Model: ")
+
+    @pytest.mark.asyncio
+    async def test_no_route_line_without_a_first_message(self, tool):
+        """Nothing was sent, so there is no route to show."""
+        session_manager = Mock()
+        session_manager.create_session.return_value = "sess_quiet"
+
+        with (
+            patch("etzah.tools.conversation.get_session_manager", return_value=session_manager),
+            patch("etzah.tools.conversation.get_model_manager", return_value=Mock()),
+        ):
+            result = await tool.execute({"model": "test-model"})
+
+        assert result.success is True
+        assert "[Model:" not in result.result
 
     @pytest.mark.asyncio
     async def test_execute_send_failure_survives_end_session_valueerror(self, tool):
@@ -137,65 +209,22 @@ class TestStartConversationTool:
         session_manager.end_session.assert_called_once_with("sess_test2")
 
     @pytest.mark.asyncio
-    async def test_execute_missing_model_manager_survives_end_session_valueerror(self, tool):
-        """A ValueError from end_session cleanup must not mask the model-manager error."""
-        session_manager = Mock()
-        session_manager.create_session.return_value = "sess_test3"
-        session_manager.end_session.side_effect = ValueError("Session sess_test3 not found")
-
-        with (
-            patch("etzah.tools.conversation.get_session_manager", return_value=session_manager),
-            patch("etzah.tools.conversation.get_model_manager", return_value=None),
-        ):
-            result = await tool.execute({"model": "test-model", "initial_message": "hello"})
-
-        assert result.success is False
-        assert result.error == "Model manager not available"
-        session_manager.end_session.assert_called_once_with("sess_test3")
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("params", "model_manager", "send_side_effect", "expected_error"),
-        [
-            (
-                {"model": "test-model", "initial_message": "   "},
-                Mock(),
-                None,
-                "initial_message must be a non-empty string",
-            ),
-            (
-                {"model": "test-model", "initial_message": "hello"},
-                None,
-                None,
-                "Model manager not available",
-            ),
-            (
-                {"model": "test-model", "initial_message": "hello"},
-                Mock(),
-                RuntimeError("model exploded"),
-                "Initial message failed: model exploded",
-            ),
-        ],
-    )
-    async def test_execute_cleanup_oserror_logs_warning_and_preserves_error(
-        self, tool, caplog, params, model_manager, send_side_effect, expected_error
-    ):
+    async def test_execute_cleanup_oserror_logs_warning_and_preserves_error(self, tool, caplog):
         """A non-ValueError from end_session cleanup logs a warning without masking the tool error."""
         session_manager = Mock()
         session_manager.create_session.return_value = "sess_cleanup_err"
         session_manager.end_session.side_effect = OSError("disk locked")
-        if send_side_effect is not None:
-            session_manager.send_message.side_effect = send_side_effect
+        session_manager.send_message.side_effect = RuntimeError("model exploded")
 
         with (
             caplog.at_level(logging.WARNING),
             patch("etzah.tools.conversation.get_session_manager", return_value=session_manager),
-            patch("etzah.tools.conversation.get_model_manager", return_value=model_manager),
+            patch("etzah.tools.conversation.get_model_manager", return_value=Mock()),
         ):
-            result = await tool.execute(params)
+            result = await tool.execute({"model": "test-model", "initial_message": "hello"})
 
         assert result.success is False
-        assert result.error == expected_error
+        assert result.error == "Initial message failed: model exploded"
         session_manager.end_session.assert_called_once_with("sess_cleanup_err")
         assert any(
             "Failed to clean up session sess_cleanup_err" in rec.message
@@ -552,3 +581,77 @@ class TestConversationPersistenceAcrossReconnect:
             listed_after_end = await list_tool.execute({})
             assert listed_after_end.success is True
             assert "No active conversations" in listed_after_end.result
+
+
+class TestConversationsBelongToAProjectFolder:
+    """The tools reach the conversations of the folder the server runs in."""
+
+    @pytest.fixture
+    def store(self, monkeypatch, tmp_path):
+        import etzah.tools.conversation as conv_module
+
+        monkeypatch.setenv("ETZAH_SESSIONS_FILE", str(tmp_path / "sessions.json"))
+        monkeypatch.delenv("ETZAH_SESSIONS_ALL_PROJECTS", raising=False)
+        monkeypatch.setattr(conv_module, "_session_manager", None)
+        return conv_module
+
+    def _serve_from(self, store, monkeypatch, folder: Path):
+        """A fresh server process whose working directory is folder."""
+        folder.mkdir(exist_ok=True)
+        monkeypatch.chdir(folder)
+        monkeypatch.setattr(store, "_session_manager", None)
+
+    def test_session_manager_is_scoped_to_the_working_directory(self, store, monkeypatch, tmp_path):
+        self._serve_from(store, monkeypatch, tmp_path / "a")
+
+        manager = get_session_manager()
+
+        assert manager.project_dir == str((tmp_path / "a").resolve())
+        assert manager.all_projects is False
+
+    @pytest.mark.parametrize(("value", "expected"), [("1", True), ("true", True), ("0", False)])
+    def test_all_projects_is_an_environment_switch(
+        self, store, monkeypatch, tmp_path, value, expected
+    ):
+        monkeypatch.setenv("ETZAH_SESSIONS_ALL_PROJECTS", value)
+
+        assert get_session_manager().all_projects is expected
+
+    @pytest.mark.asyncio
+    async def test_tools_only_reach_this_folders_conversations(self, store, monkeypatch, tmp_path):
+        self._serve_from(store, monkeypatch, tmp_path / "a")
+        started = await StartConversationTool().execute({"model": "test-model"})
+        sid = re.search(r"sess_[0-9a-f]{12}", started.result).group(0)
+
+        self._serve_from(store, monkeypatch, tmp_path / "b")
+        listed = await ListConversationsTool().execute({})
+        history = await GetConversationHistoryTool().execute({"session_id": sid})
+        with patch("etzah.tools.conversation.get_model_manager", return_value=Mock()) as getter:
+            continued = await ContinueConversationTool().execute(
+                {"session_id": sid, "message": "hello"}
+            )
+        ended = await EndConversationTool().execute({"session_id": sid})
+
+        assert "No active conversations" in listed.result
+        assert sid not in listed.result
+        assert "1 in other project folders" in listed.result
+        for refused in (history, continued, ended):
+            assert refused.success is False
+            assert "not found" in refused.error
+        getter.return_value.generate_content.assert_not_called()
+
+        self._serve_from(store, monkeypatch, tmp_path / "a")
+        assert sid in (await ListConversationsTool().execute({})).result
+
+    @pytest.mark.asyncio
+    async def test_list_header_counts_this_folder_against_the_shared_cap(
+        self, store, monkeypatch, tmp_path
+    ):
+        self._serve_from(store, monkeypatch, tmp_path / "a")
+        await StartConversationTool().execute({"model": "test-model"})
+        self._serve_from(store, monkeypatch, tmp_path / "b")
+        await StartConversationTool().execute({"model": "test-model"})
+
+        listed = await ListConversationsTool().execute({})
+
+        assert "(1 in this project folder; 2/20 in the shared store)" in listed.result

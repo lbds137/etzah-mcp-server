@@ -1345,3 +1345,176 @@ class TestSessionManagerPersistence:
             ("user", "Message B"),
             ("assistant", "Reply B"),
         ]
+
+
+def _legacy_store(path: Path, session_id: str = "sess_old") -> None:
+    """Write a store whose one session predates the project folder field."""
+    now_iso = datetime.now().isoformat()
+    payload = {
+        "version": 1,
+        "sessions": {
+            session_id: {
+                "session_id": session_id,
+                "model": "test-model",
+                "system_prompt": "",
+                "turns": [],
+                "created_at": now_iso,
+                "last_activity": now_iso,
+                "metadata": {},
+                "private_only": False,
+            }
+        },
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _reply(text: str = "answer", label: str = "test-model") -> Mock:
+    model_manager = Mock()
+    model_manager.generate_content.return_value = (text, label)
+    return model_manager
+
+
+class TestSessionManagerProjectFolder:
+    """A conversation belongs to the project folder it was started in."""
+
+    def _two_folders(self, tmp_path):
+        storage = tmp_path / "sessions.json"
+        return (
+            SessionManager(storage_path=storage, project_dir="/work/a"),
+            SessionManager(storage_path=storage, project_dir="/work/b"),
+        )
+
+    def test_session_records_its_project_folder(self, tmp_path):
+        here, _other = self._two_folders(tmp_path)
+
+        sid = here.create_session(model="test-model")
+
+        saved = json.loads((tmp_path / "sessions.json").read_text(encoding="utf-8"))
+        assert saved["sessions"][sid]["project_dir"] == "/work/a"
+        assert saved["version"] == 1
+
+    def test_another_folder_cannot_list_read_continue_or_end(self, tmp_path):
+        here, other = self._two_folders(tmp_path)
+        sid = here.create_session(model="test-model")
+        here.send_message(sid, "secret plan", _reply())
+        model_manager = _reply()
+
+        assert other.list_sessions() == []
+        assert other.get_session(sid) is None
+        with pytest.raises(ValueError, match="not found"):
+            other.get_history(sid)
+        with pytest.raises(ValueError, match="not found"):
+            other.send_message(sid, "hello", model_manager)
+        with pytest.raises(ValueError, match="not found"):
+            other.mark_private(sid)
+        with pytest.raises(ValueError, match="not found"):
+            other.end_session(sid)
+
+        model_manager.generate_content.assert_not_called()
+        assert [s["session_id"] for s in here.list_sessions()] == [sid]
+        assert len(here.get_history(sid)) == 2
+
+    def test_entries_without_a_folder_stay_reachable_from_every_folder(self, tmp_path):
+        storage = tmp_path / "sessions.json"
+        _legacy_store(storage)
+        here = SessionManager(storage_path=storage, project_dir="/work/a")
+        other = SessionManager(storage_path=storage, project_dir="/work/b")
+
+        here.send_message("sess_old", "hello", _reply())
+
+        # Continuing it does not claim it for the folder that continued it
+        assert [s["session_id"] for s in other.list_sessions()] == ["sess_old"]
+        assert len(other.get_history("sess_old")) == 2
+        assert other.end_session("sess_old") == "Session sess_old ended"
+
+    def test_all_projects_switch_reaches_every_folder(self, tmp_path):
+        here, _other = self._two_folders(tmp_path)
+        sid = here.create_session(model="test-model")
+        everywhere = SessionManager(
+            storage_path=tmp_path / "sessions.json", project_dir="/work/c", all_projects=True
+        )
+
+        assert [s["session_id"] for s in everywhere.list_sessions()] == [sid]
+        assert everywhere.get_session(sid) is not None
+
+    def test_manager_without_a_folder_sees_everything(self, tmp_path):
+        here, _other = self._two_folders(tmp_path)
+        sid = here.create_session(model="test-model")
+
+        unscoped = SessionManager(storage_path=tmp_path / "sessions.json")
+
+        assert unscoped.get_session(sid) is not None
+
+    def test_stats_count_this_folder_and_the_shared_store(self, tmp_path):
+        here, other = self._two_folders(tmp_path)
+        here.create_session(model="test-model")
+        other.create_session(model="test-model")
+        other.create_session(model="test-model")
+
+        stats = here.get_stats()
+
+        assert stats["active_sessions"] == 3  # the cap is shared
+        assert stats["visible_sessions"] == 1
+
+    def test_a_non_string_folder_is_read_as_none(self, tmp_path):
+        storage = tmp_path / "sessions.json"
+        _legacy_store(storage)
+        data = json.loads(storage.read_text(encoding="utf-8"))
+        data["sessions"]["sess_old"]["project_dir"] = 7
+        storage.write_text(json.dumps(data), encoding="utf-8")
+
+        mgr = SessionManager(storage_path=storage, project_dir="/work/a")
+
+        assert mgr.get_session("sess_old").project_dir is None
+
+
+class TestSessionManagerUnsavedReplies:
+    """The caller is told when a reply did not reach the store."""
+
+    def test_saved_reply_has_no_note(self, tmp_path):
+        mgr = SessionManager(storage_path=tmp_path / "sessions.json")
+        sid = mgr.create_session(model="test-model")
+
+        _text, label = mgr.send_message(sid, "hello", _reply())
+
+        assert label == "test-model"
+
+    def test_failed_save_is_said_in_the_label(self, tmp_path, monkeypatch):
+        mgr = SessionManager(storage_path=tmp_path / "sessions.json")
+        sid = mgr.create_session(model="test-model")
+        monkeypatch.setattr(mgr, "_save_to_disk_locked", lambda: False)
+
+        text, label = mgr.send_message(sid, "hello", _reply())
+
+        assert text == "answer"
+        assert label.startswith("test-model · ")
+        assert "not saved" in label
+
+    def test_reply_to_a_conversation_removed_meanwhile_is_said_in_the_label(self, tmp_path):
+        storage = tmp_path / "sessions.json"
+        mgr = SessionManager(storage_path=storage)
+        elsewhere = SessionManager(storage_path=storage)
+        sid = mgr.create_session(model="test-model")
+        model_manager = Mock()
+
+        def end_it_meanwhile(*_args, **_kwargs):
+            elsewhere.end_session(sid)
+            return "answer", "test-model"
+
+        model_manager.generate_content.side_effect = end_it_meanwhile
+
+        text, label = mgr.send_message(sid, "hello", model_manager)
+
+        assert text == "answer"
+        assert "not saved" in label
+        assert mgr.get_session(sid) is None
+
+    def test_end_session_says_when_the_store_was_not_written(self, tmp_path, monkeypatch):
+        mgr = SessionManager(storage_path=tmp_path / "sessions.json")
+        sid = mgr.create_session(model="test-model")
+        monkeypatch.setattr(mgr, "_save_to_disk_locked", lambda: False)
+
+        message = mgr.end_session(sid)
+
+        assert message.startswith(f"Session {sid} ended")
+        assert "could not be written" in message

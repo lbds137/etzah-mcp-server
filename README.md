@@ -127,6 +127,8 @@ claude mcp add etzah -s user -- ~/.claude-mcp-servers/etzah/.venv/bin/python ~/.
 
 Sessions persist across `/mcp -> Reconnect` and server restarts in `~/.claude-mcp-servers/etzah/sessions.json` (stored as mode `0600` plaintext JSON, including `private_only` sessions; set `ETZAH_SESSIONS_FILE=""` to keep conversations in memory only).
 
+Every Etzah server you run shares that one file, so each conversation records the project folder it was started in (the server's working directory), and the tools list, read, continue and end only the conversations of their own folder. Conversations saved before the folder was recorded have none and stay reachable from everywhere. Set `ETZAH_SESSIONS_ALL_PROJECTS=1` to reach every folder's conversations. The file holds at most 20 conversations across all folders: starting one more removes the one that has been idle longest, whichever folder it belongs to, and nothing expires by age. When a reply could not be saved, its `[Model: ...]` line says `reply not saved`.
+
 | Tool | Description |
 |------|-------------|
 | `start_conversation` | Open a multi-turn conversation with a model |

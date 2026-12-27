@@ -24,6 +24,10 @@ STORAGE_VERSION = 1
 # request, trading strict cross-process serialization for liveness if a lock holder stalls.
 LOCK_WAIT_SECONDS = 1.0
 _VALID_ROLES = frozenset({"user", "assistant"})
+# Appended to the route label of a reply that did not reach the store
+NOT_SAVED_STORE_NOTE = "reply not saved: the conversation store could not be written"
+NOT_SAVED_REMOVED_NOTE = "reply not saved: the conversation was ended or evicted meanwhile"
+END_NOT_SAVED_NOTE = "the conversation store could not be written, so it may reappear"
 
 
 def _parse_datetime(value: Any) -> datetime | None:
@@ -60,6 +64,9 @@ class ConversationSession:
     last_activity: datetime = field(default_factory=datetime.now)
     metadata: dict[str, Any] = field(default_factory=dict)
     private_only: bool = False
+    # The folder the conversation was started in. None: started before folders
+    # were recorded (or by a manager without one), reachable from every folder.
+    project_dir: str | None = None
 
     def add_turn(self, role: str, content: str) -> None:
         """Add a turn to the conversation."""
@@ -94,10 +101,17 @@ class SessionManager:
         max_sessions: int = 20,
         max_turns_per_session: int = 50,
         storage_path: str | Path | None = None,
+        project_dir: str | None = None,
+        all_projects: bool = False,
     ):
         self.sessions: dict[str, ConversationSession] = {}
         self.max_sessions = max_sessions
         self.max_turns_per_session = max_turns_per_session
+        # The store is shared by every server process of the user. project_dir
+        # limits this manager to the conversations of one folder; None, or
+        # all_projects, reaches them all. max_sessions stays a cap on the store.
+        self.project_dir = project_dir
+        self.all_projects = all_projects
         self.storage_path: Path | None = (
             Path(storage_path).expanduser() if storage_path is not None else None
         )
@@ -107,6 +121,20 @@ class SessionManager:
         self._pending_private_persist: set[str] = set()
         if self.storage_path is not None:
             self._sync_from_disk()
+
+    def _is_visible(self, session: ConversationSession) -> bool:
+        """Whether this manager may list, read, continue or end the session."""
+        return (
+            self.project_dir is None
+            or self.all_projects
+            or session.project_dir is None
+            or session.project_dir == self.project_dir
+        )
+
+    def _find(self, session_id: str) -> ConversationSession | None:
+        """The session, unless it is absent or belongs to another folder."""
+        session = self.sessions.get(session_id)
+        return session if session is not None and self._is_visible(session) else None
 
     def _stat_storage(self) -> tuple[int, int, int] | None:
         """Return (st_mtime_ns, st_size, st_ino) for the storage file, or None if absent."""
@@ -198,6 +226,7 @@ class SessionManager:
             "last_activity": session.last_activity.isoformat(),
             "metadata": session.metadata,
             "private_only": session.private_only,
+            "project_dir": session.project_dir,
         }
 
     def _deserialize_session(self, key: Any, entry: Any) -> ConversationSession | None:
@@ -214,6 +243,7 @@ class SessionManager:
         private_only = entry.get("private_only")
         metadata = entry.get("metadata")
         raw_turns = entry.get("turns")
+        project_dir = entry.get("project_dir")
         created_at = _parse_datetime(entry.get("created_at"))
         last_activity = _parse_datetime(entry.get("last_activity"))
 
@@ -267,6 +297,7 @@ class SessionManager:
             last_activity=last_activity,
             metadata=metadata,
             private_only=private_only,
+            project_dir=project_dir if isinstance(project_dir, str) and project_dir else None,
         )
 
     def _load_from_disk_locked(self, current_stat: tuple[int, int, int] | None) -> None:
@@ -489,6 +520,7 @@ class SessionManager:
             system_prompt=system_prompt,
             metadata=metadata or {},
             private_only=private_only,
+            project_dir=self.project_dir,
         )
 
         with self._file_lock(exclusive=True):
@@ -509,7 +541,7 @@ class SessionManager:
         """Monotonically upgrade a session to private_only=True and persist it."""
         with self._file_lock(exclusive=True):
             self._reload_if_changed_locked()
-            session = self.sessions.get(session_id)
+            session = self._find(session_id)
             if not session:
                 raise ValueError(f"Session {session_id} not found")
             if session.private_only and session_id not in self._pending_private_persist:
@@ -519,9 +551,9 @@ class SessionManager:
                 self._pending_private_persist.add(session_id)
 
     def get_session(self, session_id: str) -> ConversationSession | None:
-        """Get a session by ID."""
+        """Get a session of this project folder by ID."""
         self._sync_from_disk()
-        return self.sessions.get(session_id)
+        return self._find(session_id)
 
     def send_message(
         self,
@@ -540,13 +572,15 @@ class SessionManager:
             private_only: If True, upgrades the session monotonically to private_only
 
         Returns:
-            Tuple of (response_text, model_used)
+            Tuple of (response_text, model_used). model_used ends with a note
+            when the reply did not reach the store.
 
         Raises:
-            ValueError: If session not found, turn limit exceeded, or model disallowed
+            ValueError: If session not found (or in another project folder),
+                turn limit exceeded, or model disallowed
         """
         self._sync_from_disk()
-        session = self.sessions.get(session_id)
+        session = self._find(session_id)
         if not session:
             raise ValueError(f"Session {session_id} not found")
 
@@ -604,10 +638,12 @@ class SessionManager:
                         ConversationTurn(role="assistant", content=response_text, timestamp=now)
                     )
                     current.last_activity = now
-                    self._save_to_disk_locked()
+                    if not self._save_to_disk_locked():
+                        model_used += f" · {NOT_SAVED_STORE_NOTE}"
                     turn_count = len(current.turns) // 2
                 else:
                     turn_count = None
+                    model_used += f" · {NOT_SAVED_REMOVED_NOTE}"
         else:
             if len(session.turns) >= self.max_turns_per_session:
                 raise ValueError(self._inflight_limit_error(session_id))
@@ -648,7 +684,7 @@ class SessionManager:
         return "\n\n".join(parts)
 
     def list_sessions(self) -> list[dict[str, Any]]:
-        """List all active sessions with summaries."""
+        """List the active sessions of this project folder with summaries."""
         self._sync_from_disk()
         return [
             {
@@ -661,7 +697,7 @@ class SessionManager:
                 "preview": s.turns[0].content[:50] if s.turns else "Empty",
             }
             for s in sorted(
-                self.sessions.values(),
+                (s for s in self.sessions.values() if self._is_visible(s)),
                 key=lambda x: x.last_activity,
                 reverse=True,
             )
@@ -678,7 +714,7 @@ class SessionManager:
             List of message dicts with role and content
         """
         self._sync_from_disk()
-        session = self.sessions.get(session_id)
+        session = self._find(session_id)
         if not session:
             raise ValueError(f"Session {session_id} not found")
 
@@ -696,18 +732,20 @@ class SessionManager:
             summarize: Whether to return a summary
 
         Returns:
-            Summary string or confirmation message
+            Summary string or confirmation message, with a note when the
+            removal could not be written to the store
         """
         with self._file_lock(exclusive=True):
             self._reload_if_changed_locked()
-            session = self.sessions.get(session_id)
+            session = self._find(session_id)
             if not session:
                 raise ValueError(f"Session {session_id} not found")
 
             summary = session.get_summary() if summarize else f"Session {session_id} ended"
             del self.sessions[session_id]
             self._pending_private_persist.discard(session_id)
-            self._save_to_disk_locked()
+            if not self._save_to_disk_locked():
+                summary += f" (warning: {END_NOT_SAVED_NOTE})"
         logger.info(f"Ended session {session_id}")
         return summary
 
@@ -729,6 +767,7 @@ class SessionManager:
         total_turns = sum(len(s.turns) for s in self.sessions.values())
         return {
             "active_sessions": len(self.sessions),
+            "visible_sessions": sum(1 for s in self.sessions.values() if self._is_visible(s)),
             "max_sessions": self.max_sessions,
             "total_turns": total_turns,
             "max_turns_per_session": self.max_turns_per_session,

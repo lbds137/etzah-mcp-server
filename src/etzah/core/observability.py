@@ -44,6 +44,8 @@ class LLMCallRecord:
     fallback: bool = False
     private_only: bool = False
     error_type: str | None = None
+    # The reply stopped at the model's output limit: incomplete, never cached
+    truncated: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the record to a compact JSON-ready dict."""
@@ -59,6 +61,8 @@ class LLMCallRecord:
             data["private_only"] = True
         if self.error_type is not None:
             data["error_type"] = self.error_type
+        if self.truncated:
+            data["truncated"] = True
         return data
 
 
@@ -145,6 +149,7 @@ def log_tool_call(
     private_only: bool = False,
     error_type: str | None = None,
     calls: list[dict[str, Any]] | None = None,
+    truncated: bool = False,
 ) -> dict[str, Any]:
     """Emit one structured single-line JSON log record for an MCP tool call."""
     payload: dict[str, Any] = {
@@ -160,6 +165,8 @@ def log_tool_call(
         payload["private_only"] = True
     if error_type:
         payload["error_type"] = error_type
+    if truncated:
+        payload["truncated"] = True
     if calls is not None:
         payload["calls"] = calls
 

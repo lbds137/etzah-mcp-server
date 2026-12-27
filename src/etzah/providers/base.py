@@ -13,6 +13,9 @@ class LLMResponse:
     model: str
     usage: dict[str, int] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
+    # Why the model stopped, when the provider says: "length" means the reply
+    # hit the output limit and is incomplete
+    finish_reason: str | None = None
 
 
 @dataclass

@@ -386,24 +386,55 @@ class TestOpenRouterProviderGenerate:
         assert type(exc_info.value) is LLMProviderError
         assert exc_info.value.is_retryable is False
 
+    @pytest.mark.parametrize("content", [None, "", "  \n\t "])
     @patch("etzah.providers.openrouter.OpenAI")
-    def test_generate_empty_response(self, mock_openai_class):
-        """Test handling of empty response content."""
+    def test_empty_reply_is_an_error(self, mock_openai_class, content):
+        """Test a reply with no text is a failure, never an empty success."""
         mock_completion = Mock()
         mock_completion.id = "chatcmpl-123"
         mock_completion.created = 1700000000
-        mock_completion.choices = [Mock(message=Mock(content=None))]
+        mock_completion.choices = [Mock(message=Mock(content=content), finish_reason="stop")]
         mock_completion.usage = None
+        mock_openai_class.return_value.chat.completions.create.return_value = mock_completion
 
-        mock_client = Mock()
-        mock_client.chat.completions.create.return_value = mock_completion
-        mock_openai_class.return_value = mock_client
+        with pytest.raises(LLMProviderError, match="empty reply") as exc_info:
+            OpenRouterProvider(api_key="test-key").generate("Hello")
 
-        provider = OpenRouterProvider(api_key="test-key")
-        response = provider.generate("Hello")
+        assert exc_info.value.provider == "openrouter"
+        assert exc_info.value.is_retryable is False
 
-        assert response.content == ""
-        assert response.usage == {}
+    @patch("etzah.providers.openrouter.OpenAI")
+    def test_empty_reply_cut_off_at_the_limit_says_so(self, mock_openai_class):
+        """Test an empty reply that hit the output limit names the limit."""
+        mock_completion = Mock(id="chatcmpl-123", created=1700000000, usage=None)
+        mock_completion.choices = [Mock(message=Mock(content=None), finish_reason="length")]
+        mock_openai_class.return_value.chat.completions.create.return_value = mock_completion
+
+        with pytest.raises(LLMProviderError, match="output limit"):
+            OpenRouterProvider(api_key="test-key").generate("Hello")
+
+    @patch("etzah.providers.openrouter.OpenAI")
+    def test_reply_without_choices_is_an_error(self, mock_openai_class):
+        """Test an error body served with status 200 (no choices) fails clearly."""
+        mock_completion = Mock(id="chatcmpl-123", created=1700000000, usage=None, choices=None)
+        mock_openai_class.return_value.chat.completions.create.return_value = mock_completion
+
+        with pytest.raises(LLMProviderError, match="no choices"):
+            OpenRouterProvider(api_key="test-key").generate("Hello")
+
+    @pytest.mark.parametrize("finish_reason", ["length", "stop"])
+    @patch("etzah.providers.openrouter.OpenAI")
+    def test_finish_reason_is_carried_out(self, mock_openai_class, mock_completion, finish_reason):
+        """Test the caller can tell a reply cut off at the output limit from a whole one."""
+        mock_completion.choices = [
+            Mock(message=Mock(content="Partial ans"), finish_reason=finish_reason)
+        ]
+        mock_openai_class.return_value.chat.completions.create.return_value = mock_completion
+
+        response = OpenRouterProvider(api_key="test-key").generate("Hello")
+
+        assert response.content == "Partial ans"
+        assert response.finish_reason == finish_reason
 
 
 class TestOpenRouterProviderListModels:

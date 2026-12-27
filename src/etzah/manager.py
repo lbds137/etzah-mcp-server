@@ -47,6 +47,22 @@ def _cli_fallback_reason(err: LLMProviderError) -> str:
     return "CLI error"
 
 
+CUT_OFF_NOTE = "cut off at the output limit, the answer is incomplete"
+
+
+def _reply_fields(response: LLMResponse) -> dict[str, Any]:
+    """LLMCallRecord fields read off a served reply."""
+    return {"truncated": response.finish_reason == "length"}
+
+
+def _label_notes(response: LLMResponse) -> str:
+    """Notes about a served reply, appended to the label every tool prints."""
+    notes = ""
+    if response.finish_reason == "length":
+        notes += f" · {CUT_OFF_NOTE}"
+    return notes
+
+
 class ModelManager:
     """Manages LLM interactions for Etzah MCP server.
 
@@ -468,6 +484,7 @@ class ModelManager:
                         route=route,
                         duration_ms=_elapsed_ms(started),
                         result="ok",
+                        **_reply_fields(response),
                         fallback=is_fallback,
                         private_only=private_only,
                     )
@@ -484,7 +501,7 @@ class ModelManager:
             raise
 
         self.successful_calls += 1
-        return response, model_used
+        return response, model_used + _label_notes(response)
 
     def _generate_on_cli(
         self,
@@ -595,6 +612,7 @@ class ModelManager:
                     route=fallback_route,
                     duration_ms=_elapsed_ms(started),
                     result="ok",
+                    **_reply_fields(response),
                     fallback=True,
                     private_only=private_only,
                 )
@@ -620,6 +638,7 @@ class ModelManager:
                 route=cli_route,
                 duration_ms=_elapsed_ms(started),
                 result="ok",
+                **_reply_fields(response),
                 fallback=False,
                 private_only=private_only,
             )
@@ -681,6 +700,7 @@ class ModelManager:
                     route="zai-plan->openrouter",
                     duration_ms=_elapsed_ms(started),
                     result="ok",
+                    **_reply_fields(response),
                     fallback=True,
                 )
             )
@@ -704,6 +724,7 @@ class ModelManager:
                 route="zai-plan",
                 duration_ms=_elapsed_ms(started),
                 result="ok",
+                **_reply_fields(response),
                 fallback=False,
             )
         )

@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tool errors say `Error:` once (`Error: Error: ...` before).
 - A model is tagged `vision` when its input modalities include images (`text+image+file->text` too), not only for the exact string `text+image->text`.
 - Corrected descriptions: `debug` keeps no history of its own (it reads the last turns of a conversation passed as `session_id` and adds nothing to it); a conversation's `system_prompt` travels as `System: ...` text at the top of the prompt, not as a system-role message; `ETZAH_CREDENTIALS_DIR` does work from the launcher's `.env` (the README said it did not); `list_models` filters by provider, capability or free tier, not by price.
+- `openai` is required as `>=1.0.0,<4`, so a new major version of the SDK is not picked up before it has been tried. `scripts/install.sh` creates `.env` with mode `0600`; an existing `.env` is left as it is.
 
 ### Removed
 - Removed the `council-keys` read-both fallback; both machines re-encrypted under `etzah-keys` on 2026-12-03.

@@ -1,8 +1,37 @@
 """Base classes for LLM providers."""
 
+import os
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
+
+# Variables the OpenAI SDK reads when a client is built and sends on with every
+# request: as OpenAI-Organization / OpenAI-Project headers, as arbitrary extra
+# headers, or as a second credential. They are meant for api.openai.com; an
+# OpenRouter or Z.ai client must not carry them.
+SDK_ENV_NAMES = (
+    "OPENAI_ORG_ID",
+    "OPENAI_PROJECT_ID",
+    "OPENAI_CUSTOM_HEADERS",
+    "OPENAI_ADMIN_KEY",
+)
+
+
+@contextmanager
+def sdk_env_hidden() -> Iterator[None]:
+    """Build an SDK client inside this block so it picks up none of SDK_ENV_NAMES.
+
+    Passing organization=None and project=None is not enough: the SDK treats
+    None as "not given" and reads the environment. The variables are put back
+    afterwards; they belong to the user and other programs may need them.
+    """
+    hidden = {name: os.environ.pop(name) for name in SDK_ENV_NAMES if name in os.environ}
+    try:
+        yield
+    finally:
+        os.environ.update(hidden)
 
 
 @dataclass

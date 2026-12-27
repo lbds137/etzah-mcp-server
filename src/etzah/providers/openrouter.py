@@ -17,6 +17,7 @@ from .base import (
     ModelNotFoundError,
     ProviderTimeoutError,
     RateLimitError,
+    sdk_env_hidden,
 )
 
 logger = logging.getLogger(__name__)
@@ -77,16 +78,19 @@ class OpenRouterProvider(LLMProvider):
                     "Set OPENROUTER_API_KEY environment variable.",
                     provider=self.name,
                 )
-            self._client = OpenAI(
-                base_url=OPENROUTER_BASE_URL,
-                api_key=self.api_key,
-                timeout=self.timeout,
-                max_retries=0,
-                default_headers={
-                    "HTTP-Referer": f"https://github.com/lbds137/{self.app_name}",
-                    "X-Title": self.app_name,
-                },
-            )
+            with sdk_env_hidden():
+                self._client = OpenAI(
+                    base_url=OPENROUTER_BASE_URL,
+                    api_key=self.api_key,
+                    organization=None,
+                    project=None,
+                    timeout=self.timeout,
+                    max_retries=0,
+                    default_headers={
+                        "HTTP-Referer": f"https://github.com/lbds137/{self.app_name}",
+                        "X-Title": self.app_name,
+                    },
+                )
         return self._client
 
     def generate(

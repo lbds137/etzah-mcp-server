@@ -23,6 +23,7 @@ from .base import (
     ModelNotFoundError,
     ProviderTimeoutError,
     RateLimitError,
+    sdk_env_hidden,
 )
 
 logger = logging.getLogger(__name__)
@@ -102,12 +103,15 @@ class ZaiCodingProvider(LLMProvider):
                 )
             # One attempt only: on failure the manager falls back to OpenRouter,
             # except after a timeout
-            self._client = OpenAI(
-                base_url=ZAI_CODING_BASE_URL,
-                api_key=self.api_key,
-                timeout=self.timeout,
-                max_retries=0,
-            )
+            with sdk_env_hidden():
+                self._client = OpenAI(
+                    base_url=ZAI_CODING_BASE_URL,
+                    api_key=self.api_key,
+                    organization=None,
+                    project=None,
+                    timeout=self.timeout,
+                    max_retries=0,
+                )
         return self._client
 
     def _model_list(self) -> list[dict[str, Any]]:

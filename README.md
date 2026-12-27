@@ -56,7 +56,12 @@ set `ETZAH_CREDENTIALS_DIR` in the server's environment (for example in the
 MCP server entry of your Claude config). It is read before `.env` loads, so a
 `.env` line for it has no effect.
 
-**Other settings** go in `.env` (optional; defaults shown):
+**Other settings** go in the `.env` beside the launcher,
+`~/.claude-mcp-servers/etzah/.env` (optional; defaults shown). Etzah reads that
+one file and no other: a `.env` in the project you are working in, in a parent
+folder or in your home directory is ignored. If you start the server some other
+way (the `etzah-mcp-server` console script, for example), put the settings in
+the `env` block of the MCP server entry instead.
 
 ```bash
 ETZAH_DEFAULT_MODEL=~openai/gpt-sol-latest

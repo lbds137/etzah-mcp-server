@@ -195,47 +195,92 @@ class TestEtzahMCPServer:
         # Verify .env was loaded from the launcher directory
         mock_load_dotenv.assert_called_with("/home/user/.claude-mcp-servers/etzah/.env")
 
-    @patch("etzah.main.HAS_DOTENV", True)
-    @patch("etzah.main.load_dotenv")
-    @patch("etzah.main.os.path.exists")
-    @patch("etzah.main.os.getcwd")
-    def test_load_env_file_fallback_to_cwd(self, mock_getcwd, mock_exists, mock_load_dotenv):
-        """Test .env loading falls back to current working directory."""
-        mock_getcwd.return_value = "/home/user/project"
+    @pytest.mark.parametrize("has_dotenv", [True, False])
+    def test_load_env_file_reads_the_file_beside_the_launcher(
+        self, tmp_path, monkeypatch, has_dotenv
+    ):
+        """The one .env that configures the server is the one beside its entry point."""
+        (tmp_path / ".env").write_text("ETZAH_TEST_BESIDE=launcher\n")
+        monkeypatch.setattr("etzah.main.sys.argv", [str(tmp_path / "launcher.py")])
+        monkeypatch.setattr("etzah.main.HAS_DOTENV", has_dotenv)
+        monkeypatch.delenv("ETZAH_TEST_BESIDE", raising=False)
 
-        # Mock that .env doesn't exist in launcher/parent dirs but exists in cwd
-        def exists_side_effect(path):
-            return path == "/home/user/project/.env"
-
-        mock_exists.side_effect = exists_side_effect
-
-        # Create a minimal server and test _load_env_file directly
         server = object.__new__(EtzahMCPServer)
-        server._load_env_file()
+        try:
+            server._load_env_file()
 
-        # Verify .env was loaded from cwd
-        mock_load_dotenv.assert_called_with("/home/user/project/.env")
+            assert os.environ.get("ETZAH_TEST_BESIDE") == "launcher"
+            assert server._env_file_vars == {"ETZAH_TEST_BESIDE"}
+        finally:
+            os.environ.pop("ETZAH_TEST_BESIDE", None)
+
+    @pytest.mark.parametrize("has_dotenv", [True, False])
+    def test_load_env_file_ignores_the_project_and_parent_folders(
+        self, tmp_path, monkeypatch, has_dotenv
+    ):
+        """A .env in the folder the client works in belongs to that project.
+
+        It could set the default model, the sessions file or a quota command
+        the server runs, so it is not read; neither is the launcher's parent.
+        """
+        install = tmp_path / "servers" / "etzah"
+        install.mkdir(parents=True)
+        project = tmp_path / "project"
+        project.mkdir()
+        (install.parent / ".env").write_text("ETZAH_TEST_PARENT=parent\n")
+        (project / ".env").write_text("ETZAH_TEST_CWD=project\n")
+        monkeypatch.chdir(project)
+        monkeypatch.setattr("etzah.main.sys.argv", [str(install / "launcher.py")])
+        monkeypatch.setattr("etzah.main.HAS_DOTENV", has_dotenv)
+
+        server = object.__new__(EtzahMCPServer)
+        try:
+            server._load_env_file()
+
+            assert "ETZAH_TEST_CWD" not in os.environ
+            assert "ETZAH_TEST_PARENT" not in os.environ
+            assert server._env_file_vars == set()
+        finally:
+            os.environ.pop("ETZAH_TEST_CWD", None)
+            os.environ.pop("ETZAH_TEST_PARENT", None)
 
     @patch("etzah.main.HAS_DOTENV", True)
     @patch("etzah.main.load_dotenv")
     @patch("etzah.main.os.path.exists")
     def test_load_env_file_no_env_file(self, mock_exists, mock_load_dotenv):
-        """Test .env loading when no .env file exists."""
-        # Mock that no .env files exist
+        """Without a .env beside the launcher nothing is loaded.
+
+        No bare load_dotenv() fallback: it searches upward from the package
+        folder and can end at a .env in the home directory.
+        """
         mock_exists.return_value = False
 
-        # Create a minimal server and test _load_env_file directly
         server = object.__new__(EtzahMCPServer)
         server._load_env_file()
 
-        # Verify load_dotenv was called without arguments as fallback
-        mock_load_dotenv.assert_called_with()
+        mock_load_dotenv.assert_not_called()
+
+    @patch("etzah.main.HAS_DOTENV", True)
+    @patch("etzah.main.load_dotenv")
+    @patch("etzah.main.os.path.exists")
+    @patch("etzah.main.sys.argv", ["/opt/etzah/launcher.py"])
+    def test_load_env_file_ignores_the_package_folder(self, mock_exists, mock_load_dotenv):
+        """A .env inside the installed package is not a settings file either."""
+        import etzah.main as main_module
+
+        package_env = os.path.join(os.path.dirname(os.path.abspath(main_module.__file__)), ".env")
+        mock_exists.side_effect = lambda path: path == package_env
+
+        server = object.__new__(EtzahMCPServer)
+        server._load_env_file()
+
+        mock_load_dotenv.assert_not_called()
 
     def test_load_env_file_records_introduced_names(self, tmp_path, monkeypatch):
         """_env_file_vars holds exactly the names the .env file introduced."""
         monkeypatch.setenv("ETZAH_TEST_PRESET", "already-here")
-        (tmp_path / ".env").write_text("ETZAH_TEST_VAR=introduced\n")
-        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".env").write_text("ETZAH_TEST_VAR=introduced\nETZAH_TEST_PRESET=from-file\n")
+        monkeypatch.setattr("etzah.main.sys.argv", [str(tmp_path / "launcher.py")])
 
         server = object.__new__(EtzahMCPServer)
         server._env_file_vars = set()
@@ -243,44 +288,9 @@ class TestEtzahMCPServer:
             server._load_env_file()
 
             assert server._env_file_vars == {"ETZAH_TEST_VAR"}
+            assert os.environ["ETZAH_TEST_PRESET"] == "already-here"
         finally:
             os.environ.pop("ETZAH_TEST_VAR", None)
-
-    @patch("etzah.main.HAS_DOTENV", True)
-    @patch("etzah.main.load_dotenv")
-    @patch("etzah.main.os.path.exists")
-    @patch("etzah.main.os.path.abspath")
-    @patch("etzah.main.os.path.dirname")
-    @patch("etzah.main.os.getcwd")
-    @patch("etzah.main.sys.argv", ["/usr/bin/python3"])
-    def test_load_env_file_claude_launch_scenario(
-        self, mock_getcwd, mock_dirname, mock_abspath, mock_exists, mock_load_dotenv
-    ):
-        """Test .env loading in Claude's launch scenario where argv[0] is python interpreter."""
-        # Mock Claude's typical launch scenario
-        mock_abspath.side_effect = lambda x: {
-            "/usr/bin/python3": "/usr/bin/python3",
-            __file__: "/home/user/.claude-mcp-servers/etzah/main.py",
-        }.get(x, x)
-        mock_dirname.side_effect = [
-            "/usr/bin",
-            "/usr",
-            "/home/user/.claude-mcp-servers/etzah",
-        ]
-        mock_getcwd.return_value = "/home/user/.claude-mcp-servers/etzah"
-
-        # .env exists only in cwd (the MCP installation directory)
-        def exists_side_effect(path):
-            return path == "/home/user/.claude-mcp-servers/etzah/.env"
-
-        mock_exists.side_effect = exists_side_effect
-
-        # Create a minimal server and test _load_env_file directly
-        server = object.__new__(EtzahMCPServer)
-        server._load_env_file()
-
-        # Verify .env was loaded from cwd (installation directory)
-        mock_load_dotenv.assert_called_with("/home/user/.claude-mcp-servers/etzah/.env")
 
     @patch("etzah.main.HAS_DOTENV", False)
     @patch("etzah.main.os.path.exists")

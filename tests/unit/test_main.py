@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import sys
+from contextlib import contextmanager
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -1097,30 +1098,25 @@ class TestToolCallProgress:
 class TestMainFunction:
     """Test the main function."""
 
+    @pytest.fixture
+    def logging_setup(self):
+        """main() with the logging setup stubbed out, so no test writes to the real log."""
+        with patch("etzah.main._configure_logging", return_value="/test/logs/x.log") as setup:
+            yield setup
+
     @patch("etzah.main.sys.exit")
-    @patch("etzah.main.os.makedirs")
-    @patch("etzah.main.RotatingFileHandler")
-    @patch("etzah.main.logging.basicConfig")
     @patch("etzah.main.EtzahMCPServer")
-    def test_main_success(
-        self, mock_server_class, mock_logging, mock_file_handler, mock_makedirs, mock_exit
-    ):
+    def test_main_success(self, mock_server_class, mock_exit, logging_setup):
         """Test main function successful run."""
         mock_server_instance = MagicMock()
         mock_server_class.return_value = mock_server_instance
 
         main()
 
-        # Verify directory creation
-        mock_makedirs.assert_called_once()
-
-        # Verify file handler was created
-        mock_file_handler.assert_called_once()
-
-        # Verify logging was configured
-        mock_logging.assert_called_once()
-        logging_call = mock_logging.call_args
-        assert "handlers" in logging_call.kwargs
+        # Logging goes to the install's own logs folder, set up before the server starts
+        logging_setup.assert_called_once_with(
+            os.path.expanduser("~/.claude-mcp-servers/etzah/logs")
+        )
 
         # Verify server was created and run
         mock_server_class.assert_called_once()
@@ -1130,13 +1126,8 @@ class TestMainFunction:
         mock_exit.assert_not_called()
 
     @patch("etzah.main.sys.exit")
-    @patch("etzah.main.os.makedirs")
-    @patch("etzah.main.RotatingFileHandler")
-    @patch("etzah.main.logging.basicConfig")
     @patch("etzah.main.EtzahMCPServer")
-    def test_main_with_exception(
-        self, mock_server_class, mock_logging, mock_file_handler, mock_makedirs, mock_exit
-    ):
+    def test_main_with_exception(self, mock_server_class, mock_exit, logging_setup):
         """Test main function with exception during server run."""
         mock_server_instance = MagicMock()
         mock_server_instance.run.side_effect = Exception("Test error")
@@ -1149,13 +1140,8 @@ class TestMainFunction:
         mock_exit.assert_called_once_with(1)
 
     @patch("etzah.main.sys.exit")
-    @patch("etzah.main.os.makedirs")
-    @patch("etzah.main.RotatingFileHandler")
-    @patch("etzah.main.logging.basicConfig")
     @patch("etzah.main.EtzahMCPServer")
-    def test_main_with_keyboard_interrupt(
-        self, mock_server_class, mock_logging, mock_file_handler, mock_makedirs, mock_exit
-    ):
+    def test_main_with_keyboard_interrupt(self, mock_server_class, mock_exit, logging_setup):
         """Test main function with keyboard interrupt."""
         mock_server_instance = MagicMock()
         mock_server_instance.run.side_effect = KeyboardInterrupt()
@@ -1199,65 +1185,118 @@ class TestMainFunction:
         assert [call.kwargs["encoding"] for call in mock_fdopen.call_args_list] == ["utf-8"] * 3
         assert mock_fdopen.call_args_list[0].kwargs["errors"] == "replace"
 
-    @patch("etzah.main.sys.exit")
-    @patch("etzah.main.os.path.expanduser")
-    @patch("etzah.main.os.makedirs")
-    @patch("etzah.main.RotatingFileHandler")
-    @patch("etzah.main.logging.StreamHandler")
-    @patch("etzah.main.logging.basicConfig")
-    @patch("etzah.main.EtzahMCPServer")
-    def test_main_file_logging_configuration(
-        self,
-        mock_server_class,
-        mock_logging,
-        mock_stream_handler,
-        mock_file_handler,
-        mock_makedirs,
-        mock_expanduser,
-        mock_exit,
-    ):
-        """Test that file logging is properly configured."""
-        mock_server_instance = MagicMock()
-        mock_server_class.return_value = mock_server_instance
-
-        # Mock expanduser to return a test path
-        mock_expanduser.return_value = "/test/home/.claude-mcp-servers/etzah/logs"
-
-        # Mock file handler instance
-        mock_file_handler_instance = MagicMock()
-        mock_file_handler.return_value = mock_file_handler_instance
-
-        # Mock stream handler instance
-        mock_stream_handler_instance = MagicMock()
-        mock_stream_handler.return_value = mock_stream_handler_instance
-
-        main()
-
-        # Verify log directory was created
-        mock_makedirs.assert_called_once_with(
-            "/test/home/.claude-mcp-servers/etzah/logs", exist_ok=True
-        )
-
-        # Verify RotatingFileHandler was created with correct parameters
-        mock_file_handler.assert_called_once()
-        call_args = mock_file_handler.call_args
-        assert call_args[0][0] == "/test/home/.claude-mcp-servers/etzah/logs/etzah-mcp-server.log"
-        assert call_args[1]["mode"] == "a"
-        assert call_args[1]["encoding"] == "utf-8"
-        assert call_args[1]["maxBytes"] == 10 * 1024 * 1024  # 10MB
-        assert call_args[1]["backupCount"] == 5
-
-        # Verify StreamHandler was created
-        mock_stream_handler.assert_called_once()
-
-        # Verify logging.basicConfig was called with handlers
-        mock_logging.assert_called_once()
-        config_call = mock_logging.call_args
-        assert "handlers" in config_call[1]
-        assert len(config_call[1]["handlers"]) == 2
-
     def test_log_format_carries_the_process_id(self):
         """Interleaved server starts must be distinguishable in the log."""
         from etzah.main import LOG_FORMAT
 
         assert "%(process)d" in LOG_FORMAT
+
+
+@contextmanager
+def _logging_in(log_dir):
+    """Run the real logging setup in log_dir, then undo it."""
+    from etzah.main import _configure_logging
+
+    root = logging.getLogger()
+    observability = logging.getLogger("etzah.core.observability")
+    saved = (root.handlers[:], root.level, observability.handlers[:])
+    try:
+        _configure_logging(str(log_dir))
+        yield log_dir
+    finally:
+        for handler in set(root.handlers + observability.handlers) - set(saved[0] + saved[2]):
+            handler.close()
+        root.handlers[:] = saved[0]
+        root.setLevel(saved[1])
+        observability.handlers[:] = saved[2]
+
+
+class TestLogFiles:
+    """The log files are private, and tool calls keep their own record."""
+
+    @pytest.fixture
+    def configured(self, tmp_path):
+        with _logging_in(tmp_path / "logs") as log_dir:
+            yield log_dir
+
+    @staticmethod
+    def _mode(path) -> int:
+        return os.stat(path).st_mode & 0o777
+
+    def test_log_folder_and_files_are_owner_only(self, configured):
+        logging.getLogger("etzah.core.observability").info('tool_call {"tool":"ask"}')
+
+        assert self._mode(configured) == 0o700
+        assert self._mode(configured / "etzah-mcp-server.log") == 0o600
+        assert self._mode(configured / "tool-calls.log") == 0o600
+
+    def test_an_existing_open_folder_and_log_are_closed(self, tmp_path):
+        """Upgrading tightens what an older version created world-readable."""
+        log_dir = tmp_path / "logs"
+        log_dir.mkdir()
+        os.chmod(log_dir, 0o755)
+        old_log = log_dir / "etzah-mcp-server.log"
+        old_log.write_text("old line\n")
+        os.chmod(old_log, 0o644)
+
+        with _logging_in(log_dir):
+            assert self._mode(log_dir) == 0o700
+            assert self._mode(old_log) == 0o600
+            assert old_log.read_text().startswith("old line\n")
+
+    def test_main_log_rotates_at_ten_megabytes_and_keeps_five_backups(self, configured):
+        from logging.handlers import RotatingFileHandler
+
+        root = logging.getLogger()
+        rotating = [h for h in root.handlers if isinstance(h, RotatingFileHandler)]
+
+        # one for stderr and one for the file (pytest adds capture handlers of its own)
+        assert len([h for h in root.handlers if type(h) is logging.StreamHandler]) == 1
+        assert len(rotating) == 1
+        assert rotating[0].baseFilename == str(configured / "etzah-mcp-server.log")
+        assert (rotating[0].maxBytes, rotating[0].backupCount) == (10 * 1024 * 1024, 5)
+        assert (rotating[0].mode, rotating[0].encoding) == ("a", "utf-8")
+
+    def test_a_tool_call_file_that_cannot_be_opened_does_not_stop_the_start(self, tmp_path):
+        log_dir = tmp_path / "logs"
+        (log_dir / "tool-calls.log").mkdir(parents=True)  # a folder where the file should be
+
+        with _logging_in(log_dir):
+            logging.getLogger("etzah.core.observability").info('tool_call {"tool":"ask"}')
+
+            main_log = (log_dir / "etzah-mcp-server.log").read_text()
+        assert "Tool calls are not recorded in" in main_log
+        assert 'tool_call {"tool":"ask"}' in main_log
+
+    def test_the_log_stays_owner_only_after_a_rotation(self, configured):
+        from logging.handlers import RotatingFileHandler
+
+        rotating = next(
+            h for h in logging.getLogger().handlers if isinstance(h, RotatingFileHandler)
+        )
+        logging.getLogger("etzah.main").info("before the rotation")
+
+        rotating.doRollover()
+        logging.getLogger("etzah.main").info("after the rotation")
+
+        assert self._mode(configured / "etzah-mcp-server.log") == 0o600
+        assert self._mode(configured / "etzah-mcp-server.log.1") == 0o600
+
+    def test_tool_calls_get_their_own_append_only_file(self, configured):
+        """Starts and rotations of the main log cannot push the record out."""
+        observability = logging.getLogger("etzah.core.observability")
+        observability.info('tool_call {"tool":"ask","route":"openrouter"}')
+        observability.warning("something else from the same module")
+        logging.getLogger("etzah.main").info("Registered 18 tools")
+
+        lines = (configured / "tool-calls.log").read_text().splitlines()
+
+        assert len(lines) == 1
+        assert lines[0].endswith('tool_call {"tool":"ask","route":"openrouter"}')
+        assert str(os.getpid()) in lines[0]
+        # It is a plain file handler: nothing ever rotates it away
+        handler = next(h for h in observability.handlers if isinstance(h, logging.FileHandler))
+        assert type(handler) is logging.FileHandler
+        assert handler.mode == "a"
+        # The main log keeps the line too
+        assert "tool_call" in (configured / "etzah-mcp-server.log").read_text()

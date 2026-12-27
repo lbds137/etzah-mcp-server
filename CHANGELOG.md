@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Conversation sessions persist across reconnects and server restarts in `~/.claude-mcp-servers/etzah/sessions.json` (atomic `0600` writes with multi-process file locking; configurable via `ETZAH_SESSIONS_FILE`, set empty to disable; corrupt/unsupported files are backed up before the first overwrite).
 
 - The `[Model: ...]` line under an answer shows the tokens the call used when the provider reports them (`· tokens 1,234 in / 567 out`), and the `tool_call` log line carries `tokens_in` / `tokens_out` (per call inside `calls` for multi-call tools). The README has a Cost section; it advises a credit limit on the OpenRouter key.
+- `tool-calls.log`, beside the main log: the `tool_call` lines alone, appended and never rotated, so the record of routes and fallbacks is not pushed out by start-up lines and rotations. It grows until you trim it.
 
 ### Changed
 - Gemini is Gemini 4 only: the registry, the private debate panel, the bare and `~google/gemini-*-latest` alias mapping, and the agy defaults now use `google/gemini-4-carbon` / `-neon` / `-hydrogen`; unsuffixed agy Gemini 4 IDs get `-high`, and `gemini-3.8-flash` is no longer agy-native.
@@ -24,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `start_conversation` checks the first message and the model manager before it creates the session, so a refused start no longer removes the oldest conversation from a full store.
 - `start_conversation` prints the `[Model: ...]` line under the first reply, like `continue_conversation` does: the route, a paid fallback and its reason are no longer hidden for the first message.
 - A reply that could not be saved says so in its `[Model: ...]` line (`reply not saved: ...`), and `end_conversation` says when the removal could not be written to the store.
+- The log folder is created with mode `0700` and the log files with `0600`, also after a rotation; a folder and a current log that an older version left world-readable are closed at the next start (rotated backups keep their mode inside the closed folder). The per-tool and per-handler registration lines moved from INFO to DEBUG: about 23 fewer lines per server start.
 
 ### Removed
 - Removed the `council-keys` read-both fallback; both machines re-encrypted under `etzah-keys` on 2026-12-03.

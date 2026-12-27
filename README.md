@@ -274,6 +274,13 @@ Then reconnect etzah and run `mcp__etzah__server_info` or
 one structured `tool_call {...}` JSON line with `tool`, `model`, `route`,
 `duration_ms`, and `result`).
 
+The same `tool_call` lines also go to `tool-calls.log` in that folder: the
+record of which route answered each call and what fell back. The main log is
+shared by every running server process, each of which rotates it at 10 MB, so
+its older lines can be lost; `tool-calls.log` is only ever appended to and
+never rotated, so delete or trim it yourself when it grows. Both files are created readable by you alone (mode
+`0600`, in a `0700` folder).
+
 ### Model Not Available
 Use `list_models` to find available models:
 ```python

@@ -85,7 +85,7 @@ class JsonRpcServer:
 
     def register_handler(self, method: str, handler: Callable):
         """Register a handler for a JSON-RPC method."""
-        logger.info(f"Registering handler for method: {method}")
+        logger.debug(f"Registering handler for method: {method}")
         self._handlers[method] = handler
 
     def _read_message(self) -> str | None:

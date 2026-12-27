@@ -320,6 +320,10 @@ mcp__etzah__server_info
 # failed multi-call tools log `"multiple"` for `error_type` when distinct error types occurred,
 # while successful calls omit top-level `error_type` — inspect `calls[]` for per-call errors)
 tail -f ~/.claude-mcp-servers/etzah/logs/etzah-mcp-server.log
+
+# The tool_call lines alone, appended and never rotated (every running server rotates the main
+# log at 10 MB, so its older lines can be lost); both files are mode 0600 in a 0700 folder
+tail -f ~/.claude-mcp-servers/etzah/logs/tool-calls.log
 ```
 
 ### Common Issues

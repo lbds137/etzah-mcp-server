@@ -386,3 +386,14 @@ class TestHelperFunctions:
             "description": "A test tool",
             "inputSchema": {"type": "object", "properties": {"param1": {"type": "string"}}},
         }
+
+
+def test_handler_registration_is_logged_at_debug_not_info(caplog):
+    """Five INFO lines on every start added nothing to the log."""
+    import logging
+
+    with caplog.at_level(logging.DEBUG, logger="etzah.json_rpc"):
+        JsonRpcServer("test-server").register_handler("ping", lambda *_: None)
+
+    lines = [r for r in caplog.records if "Registering handler for method: ping" in r.getMessage()]
+    assert [r.levelno for r in lines] == [logging.DEBUG]

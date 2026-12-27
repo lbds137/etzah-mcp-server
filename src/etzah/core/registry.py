@@ -84,7 +84,7 @@ class ToolRegistry:
 
             self._tools[tool_name] = tool_instance
             self._tool_classes[tool_name] = tool_class
-            logger.info(f"Registered tool: {tool_name}")
+            logger.debug(f"Registered tool: {tool_name}")
 
         except Exception as e:
             logger.error(f"Failed to register tool {tool_class.__name__}: {e}")

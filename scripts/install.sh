@@ -66,7 +66,8 @@ printf 'commit: %s\ninstalled: %s\n' "$COMMIT" "$(date '+%Y-%m-%d %H:%M:%S %Z')"
 
 if [ ! -f "$MCP_DIR/.env" ] && [ -f "$PROJECT_ROOT/.env.example" ]; then
     echo "📝 Creating .env from .env.example..."
-    cp "$PROJECT_ROOT/.env.example" "$MCP_DIR/.env"
+    # Owner-only from the first byte: keys and settings go in this file
+    install -m 600 "$PROJECT_ROOT/.env.example" "$MCP_DIR/.env"
 fi
 
 echo ""

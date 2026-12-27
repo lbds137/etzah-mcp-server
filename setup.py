@@ -28,7 +28,7 @@ setup(
     python_requires=">=3.12",
     install_requires=[
         "python-dotenv>=0.19.0",
-        "openai>=1.0.0",
+        "openai>=1.0.0,<4",
         "httpx>=0.25.0",
     ],
     extras_require={

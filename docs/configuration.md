@@ -87,14 +87,17 @@ What one tool call can cost:
 - Most tools make one model call. `debate` makes up to nine.
 - A call that fails with a transient error (rate limit, a 5xx, a dropped
   connection) is tried once more. If the first attempt had already run at the
-  provider when the error came, both can be billed. A call that times out is
-  never sent again, for that reason.
+  provider when the error came, both can be billed. A call that times out, or that
+  a gateway reports as timed out, is never sent again, for that reason.
 - A GLM call the Z.ai plan refuses (quota, busy, outage) falls back to
   OpenRouter, which bills it. The `[Model: ...]` line names the fallback and
   its reason.
 - Etzah sets no output limit (`max_tokens`), so a long answer costs what the
   model writes.
-- A call in flight cannot be cancelled: it runs, and bills, to the end or to
+- Cancelling a call in the client stops it: Etzah closes the connection to the
+  provider, or ends the local CLI, and sends nothing more. The same happens when
+  the client goes away. OpenRouter or Z.ai may still bill a request that had
+  already reached them. A call that is not cancelled runs to the end or to
   `ETZAH_TIMEOUT` (default 10 minutes).
 
 The `[Model: ...]` line under each answer shows the tokens the call used when

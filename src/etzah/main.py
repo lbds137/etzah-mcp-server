@@ -72,7 +72,7 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-# Handlers run serially on the stdin thread, and a lock-wait failure can cost 15 s per retry.
+# Handlers run one after another on one thread, and a lock-wait failure can cost 15 s per retry.
 KEY_RETRY_COOLDOWN_SECONDS = 30
 
 # %(process)d keeps interleaved server starts distinguishable in the log
@@ -84,7 +84,7 @@ LOG_FILE_NAME = "etzah-mcp-server.log"
 TOOL_CALL_LOG_NAME = "tool-calls.log"
 # A full file becomes tool-calls.log.1, replacing the one before, so at least
 # the newest 10 MB of lines stay on disk
-TOOL_CALL_LOG_MAX_BYTES = 10 * 1024 * 1024
+LOG_MAX_BYTES = 10 * 1024 * 1024  # of the main log too
 
 
 def _make_private(path: str, mode: int) -> None:
@@ -166,7 +166,7 @@ def _configure_logging(log_dir: str) -> str:
             log_file,
             mode="a",
             encoding="utf-8",
-            maxBytes=10 * 1024 * 1024,  # 10MB
+            maxBytes=LOG_MAX_BYTES,
             backupCount=5,  # Keep 5 backup files
         ),
     ]
@@ -184,7 +184,7 @@ def _configure_logging(log_dir: str) -> str:
     # don't push them out: a record of which route answered and what fell back
     tool_calls_file = os.path.join(log_dir, TOOL_CALL_LOG_NAME)
     try:
-        tool_calls = _SharedLogHandler(tool_calls_file, TOOL_CALL_LOG_MAX_BYTES)
+        tool_calls = _SharedLogHandler(tool_calls_file, LOG_MAX_BYTES)
     except OSError as e:
         # The main log still carries the lines; a second file must not stop the server
         logger.warning(f"Tool calls are not recorded in {tool_calls_file}: {e}")

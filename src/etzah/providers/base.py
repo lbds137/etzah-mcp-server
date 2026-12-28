@@ -23,7 +23,7 @@ SDK_ENV_NAMES = (
     "OPENAI_ADMIN_KEY",
 )
 
-_sdk_env_lock = threading.Lock()
+_sdk_env_lock = threading.RLock()
 
 
 @contextmanager
@@ -45,14 +45,19 @@ def sdk_env_hidden() -> Iterator[None]:
             os.environ.update(hidden)
 
 
+def mentions_timeout(message: str) -> bool:
+    """Whether an error text speaks of a timeout."""
+    lowered = message.lower()
+    return "timeout" in lowered or "timed out" in lowered
+
+
 def text_says_timeout(status: Any, message: str) -> bool:
     """Whether an API error's text makes it a timeout.
 
     The text counts only when the status allows it: none (no HTTP reply came),
     408 or 504. A 400 about a "timeout" parameter is not a timeout.
     """
-    lowered = message.lower()
-    return status in (None, 408, 504) and ("timeout" in lowered or "timed out" in lowered)
+    return status in (None, 408, 504) and mentions_timeout(message)
 
 
 def env_number(name: str, default: float, *, allow_zero: bool = False) -> float:

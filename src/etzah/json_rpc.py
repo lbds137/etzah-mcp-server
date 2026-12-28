@@ -4,11 +4,19 @@ Standalone JSON-RPC 2.0 implementation for MCP servers.
 
 import json
 import logging
+import queue
 import sys
+import threading
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
+
+from .cancellation import CallCancelled, CancelToken, cancellable
 
 logger = logging.getLogger(__name__)
+
+# How long the end of input waits for the worker. A model call is cancelled then
+# and ends at once; what may still run is short local work.
+SHUTDOWN_WAIT_SECONDS = 10.0
 
 # JSON-RPC 2.0 constants
 JSONRPC_VERSION = "2.0"
@@ -72,16 +80,40 @@ class JsonRpcError:
         return d
 
 
+class _Message(NamedTuple):
+    """A line from the client, waiting for the worker or running on it."""
+
+    line: str
+    key: str | CancelToken
+    token: CancelToken
+
+
+def _id_key(request_id: Any) -> str | None:
+    """A key that keeps 1 and "1" apart; None for what MCP does not allow as an id."""
+    if isinstance(request_id, bool) or not isinstance(request_id, (str, int)):
+        return None
+    return json.dumps(request_id)
+
+
 class JsonRpcServer:
     """
-    A synchronous JSON-RPC 2.0 server over stdio.
+    A JSON-RPC 2.0 server over stdio.
     Compatible with MCP protocol expectations.
+
+    run() reads stdin; one worker thread runs the requests in order and is the
+    only one to write to stdout, so messages never mix. Reading beside the
+    running request is what lets a cancel for it be seen.
     """
 
     def __init__(self, server_name: str):
         self.server_name = server_name
         self._handlers: dict[str, Callable] = {}
         self._running = False
+        # Messages read and not yet answered. A request that the client may
+        # cancel is keyed by its id, anything else by its own token.
+        self._open: dict[str | CancelToken, CancelToken] = {}
+        self._open_lock = threading.Lock()
+        self._inbox: queue.SimpleQueue[_Message | None] = queue.SimpleQueue()
 
     def register_handler(self, method: str, handler: Callable):
         """Register a handler for a JSON-RPC method."""
@@ -204,36 +236,97 @@ class JsonRpcServer:
             ).to_dict()
 
     def run(self):
-        """Run the JSON-RPC server (synchronous)."""
+        """Read messages until stdin ends, while a worker thread answers them."""
         logger.info(f"Starting JSON-RPC server '{self.server_name}'...")
         self._running = True
+        worker = threading.Thread(target=self._work, name="etzah-requests", daemon=True)
+        worker.start()
 
-        while self._running:
-            try:
-                # Read a line
+        try:
+            while self._running:
                 line = self._read_message()
                 if line is None:
                     logger.info("EOF reached, shutting down")
                     break
+                if line:
+                    self._receive(line)
+        except KeyboardInterrupt:
+            logger.info("Keyboard interrupt, shutting down")
 
-                if not line:
-                    continue
-
-                # Process the request
-                response = self._process_request(line)
-
-                # Send response if any
-                if response:
-                    self._write_message(response)
-
-            except KeyboardInterrupt:
-                logger.info("Keyboard interrupt, shutting down")
-                break
-            except Exception as e:
-                logger.error(f"Server error: {e}", exc_info=True)
-                continue
+        # Nobody waits for a model's answer any more. What needs no model is
+        # still answered: a script may send its requests and close stdin.
+        with self._open_lock:
+            unanswered = list(self._open.values())
+        for token in unanswered:
+            token.cancel()
+        self._inbox.put(None)
+        worker.join(SHUTDOWN_WAIT_SECONDS)
+        if worker.is_alive():
+            logger.warning("Exiting while a request is still running")
 
         logger.info("Server stopped")
+
+    def _receive(self, line: str) -> None:
+        """Queue a message for the worker; act on a cancel right away."""
+        try:
+            message = json.loads(line)
+        except (ValueError, RecursionError):
+            message = None  # the worker answers it with an error
+        if not isinstance(message, dict):
+            message = {}
+
+        if message.get("method") == "notifications/cancelled" and "id" not in message:
+            self._cancel(message.get("params"))
+            return
+
+        token = CancelToken()
+        key: str | CancelToken = token
+        # MCP: initialize must not be cancelled
+        if message.get("method") != "initialize":
+            key = _id_key(message.get("id")) or token
+        with self._open_lock:
+            if key in self._open:
+                key = token  # an id used twice: a cancel means the first one
+            self._open[key] = token
+        self._inbox.put(_Message(line, key, token))
+
+    def _cancel(self, params: Any) -> None:
+        """Stop the request a cancel names, unless it is unknown or already answered."""
+        key = _id_key(params.get("requestId")) if isinstance(params, dict) else None
+        if key is None:
+            logger.debug("Ignoring a cancel without a usable requestId")
+            return
+        # Taking the request out of _open decides the race with its reply: taken
+        # here, _work writes none; taken there first, this cancel is too late.
+        with self._open_lock:
+            token = self._open.pop(key, None)
+        if token is None:
+            logger.debug("Ignoring a cancel for a request that is not open")
+            return
+        logger.info("Request cancelled by the client")
+        token.cancel()
+
+    def _work(self) -> None:
+        """Run the queued messages one at a time and write their replies."""
+        while (message := self._inbox.get()) is not None:
+            with self._open_lock:
+                # Compared by token: after a cancel the client may use the id again
+                if self._open.get(message.key) is not message.token:
+                    continue  # cancelled while it waited
+            response = None
+            try:
+                with cancellable(message.token):
+                    response = self._process_request(message.line)
+            except CallCancelled:
+                pass
+            except Exception as e:
+                logger.error(f"Server error: {e}", exc_info=True)
+            with self._open_lock:
+                answer = self._open.get(message.key) is message.token
+                if answer:
+                    del self._open[message.key]
+            if answer and response:
+                self._write_message(response)
 
     def stop(self):
         """Stop the server."""

@@ -6,6 +6,7 @@ import re
 import time
 from typing import Any
 
+from .cancellation import CallCancelled
 from .core.observability import LLMCallRecord, record_llm_call
 from .providers import (
     AgyCliProvider,
@@ -476,7 +477,7 @@ class ModelManager:
                             or_id, or_kwargs.get("extra_body")
                         )
                     response = self.provider.generate(prompt, model=or_id, **or_kwargs)
-                except Exception as exc:
+                except (Exception, CallCancelled) as exc:
                     record_llm_call(
                         LLMCallRecord(
                             model=or_id,
@@ -509,6 +510,9 @@ class ModelManager:
         except LLMProviderError as e:
             self.failed_calls += 1
             logger.error(f"Generation failed: {e}")
+            raise
+        except CallCancelled:
+            self.failed_calls += 1
             raise
 
         # The policy holds for the model that answered, not only the one asked
@@ -627,7 +631,7 @@ class ModelManager:
                     model=resolved_model,
                     is_retryable=cli_error.is_retryable,
                 ) from openrouter_error
-            except Exception as exc:
+            except (Exception, CallCancelled) as exc:
                 record_llm_call(
                     LLMCallRecord(
                         model=or_id,
@@ -653,7 +657,7 @@ class ModelManager:
             )
             reason = _cli_fallback_reason(cli_error)
             return response, f"{response.model} · OpenRouter ({label} failed: {reason})"
-        except Exception as exc:
+        except (Exception, CallCancelled) as exc:
             record_llm_call(
                 LLMCallRecord(
                     model=resolved_model,
@@ -735,7 +739,7 @@ class ModelManager:
                     model=zai_model,
                     is_retryable=zai_error.is_retryable,
                 ) from openrouter_error
-            except Exception as exc:
+            except (Exception, CallCancelled) as exc:
                 record_llm_call(
                     LLMCallRecord(
                         model=or_id,
@@ -759,7 +763,7 @@ class ModelManager:
             )
             reason = str(zai_error)[:80]
             return response, f"{response.model} · OpenRouter (Z.ai failed: {reason})"
-        except Exception as exc:
+        except (Exception, CallCancelled) as exc:
             record_llm_call(
                 LLMCallRecord(
                     model=zai_model,

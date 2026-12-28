@@ -4,6 +4,7 @@ import logging
 import time
 from typing import Any
 
+from ..cancellation import CallCancelled
 from ..services.cache import ResponseCache
 from ..tools.base import ToolOutput
 from .observability import (
@@ -44,6 +45,8 @@ def _wanted_instead(value: Any, type_name: Any) -> str | None:
 
 def whole_integers(schema: Any, parameters: dict[str, Any]) -> dict[str, Any]:
     """The arguments, with a whole number sent as 5.0 for an integer made 5.
+
+    Only a top-level "type": "integer", the one form the tools use.
 
     JSON Schema counts 5.0 as an integer; Python's slices and ranges do not.
     """
@@ -204,7 +207,7 @@ class ConversationOrchestrator:
                     if output.success:
                         self.successful_executions += 1
                     self.total_execution_ms += elapsed_ms
-            except Exception as exc:
+            except (Exception, CallCancelled) as exc:
                 elapsed_ms = (time.monotonic() - call_started) * 1000
                 records = trace.snapshot()
                 (

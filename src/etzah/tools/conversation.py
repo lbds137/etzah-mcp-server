@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from ..cancellation import CallCancelled
 from .base import (
     PRIVATE_ONLY_PROPERTY,
     MCPTool,
@@ -178,6 +179,10 @@ class StartConversationTool(MCPTool):
                 except Exception as e:
                     _cleanup_session(session_manager, session_id)
                     return ToolOutput(success=False, error=f"Initial message failed: {e}")
+                except CallCancelled:
+                    # The client gets no reply, so it never learns this session's ID
+                    _cleanup_session(session_manager, session_id)
+                    raise
                 result_lines.extend(
                     [
                         "",

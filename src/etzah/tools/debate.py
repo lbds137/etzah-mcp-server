@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+from collections.abc import Awaitable
 from dataclasses import dataclass
 from typing import Any
 
@@ -69,6 +70,20 @@ class Turn:
     text: str | None
     model_used: str
     error: str | None = None
+
+
+async def _all_of(*calls: Awaitable[Turn]) -> list[Turn]:
+    """The turns of calls made at the same time.
+
+    When the request is cancelled every call ends with CallCancelled. All of
+    them are waited for, so each one is in the log line, before it is raised.
+    """
+    turns: list[Turn] = []
+    for outcome in await asyncio.gather(*calls, return_exceptions=True):
+        if isinstance(outcome, BaseException):
+            raise outcome
+        turns.append(outcome)
+    return turns
 
 
 class DebateTool(MCPTool):
@@ -373,7 +388,7 @@ class DebateTool(MCPTool):
         report_progress(0, total, f"Openings: {len(debaters)} debaters")
 
         # Round 1: every debater opens at once
-        openings = await asyncio.gather(
+        openings = await _all_of(
             *(
                 call(
                     f"Opening from {d.title} ({d.model})",
@@ -405,7 +420,7 @@ class DebateTool(MCPTool):
 
         # Round 2: each debater answers all the others in one call
         if rounds == 2:
-            rebuttals = await asyncio.gather(
+            rebuttals = await _all_of(
                 *(
                     call(
                         f"Rebuttal from {d.title} ({d.model})",

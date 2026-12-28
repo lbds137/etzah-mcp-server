@@ -14,6 +14,12 @@ from typing import Any
 import httpx
 from openai import APITimeoutError, OpenAI
 
+from ..cancellation import (
+    abortable_http_client,
+    check_cancelled,
+    run_abortable,
+    run_model_call,
+)
 from .base import (
     AuthenticationError,
     LLMProvider,
@@ -115,6 +121,7 @@ class ZaiCodingProvider(LLMProvider):
                     project=None,
                     timeout=self.timeout,
                     max_retries=0,
+                    http_client=abortable_http_client(),
                 )
         return self._client
 
@@ -127,10 +134,12 @@ class ZaiCodingProvider(LLMProvider):
         if time.time() < self._next_fetch:
             return self._models
         try:
-            response = httpx.get(
-                f"{ZAI_CODING_BASE_URL}/models",
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                timeout=ZAI_MODELS_TIMEOUT_SECONDS,
+            response = run_abortable(
+                lambda: httpx.get(
+                    f"{ZAI_CODING_BASE_URL}/models",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    timeout=ZAI_MODELS_TIMEOUT_SECONDS,
+                )
             )
             response.raise_for_status()
             self._models = self._parse_model_list(response.json())
@@ -235,6 +244,21 @@ class ZaiCodingProvider(LLMProvider):
             raise ModelNotFoundError("No Z.ai model given", provider=self.name)
 
         logger.info(f"Generating with Z.ai coding plan model: {model}")
+        return run_model_call(
+            self.name,
+            model,
+            lambda: self._stream_reply(prompt, model, temperature, max_tokens, **kwargs),
+        )
+
+    def _stream_reply(
+        self,
+        prompt: str,
+        model: str,
+        temperature: float,
+        max_tokens: int | None,
+        **kwargs: Any,
+    ) -> LLMResponse:
+        """Send one chat request and collect its streamed reply."""
         reply_id: str | None = None
         created: int | None = None
         served_model: str | None = None
@@ -335,6 +359,8 @@ class ZaiCodingProvider(LLMProvider):
 
     def _classify_error(self, error: Exception, model: str) -> LLMProviderError:
         """Map a Z.ai API error to a provider error with a short message."""
+        # The error of a call that a cancel cut short: no retry, no fallback, no log line
+        check_cancelled()
         raw = str(error)
         logger.warning(f"Z.ai error for {model}: {raw}")
         status = getattr(error, "status_code", None)

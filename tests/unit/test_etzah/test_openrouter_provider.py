@@ -825,7 +825,7 @@ def test_clients_built_at_the_same_moment_see_no_openai_variables(monkeypatch):
     threads[0].start()
     assert first_inside.wait(5)
     threads[1].start()
-    overlapped = second_inside.wait(0.2)
+    overlapped = second_inside.wait(1)  # long enough for a slow machine
     let_first_go.set()
     for thread in threads:
         thread.join(5)
@@ -833,3 +833,19 @@ def test_clients_built_at_the_same_moment_see_no_openai_variables(monkeypatch):
     assert not overlapped
     assert seen == [set(), set()]
     assert {name: os.environ.get(name) for name in OPENAI_ENV} == OPENAI_ENV
+
+
+@pytest.mark.parametrize(
+    "status, text",
+    [(502, "upstream timed out"), (503, "Timeout"), (504, "no detail"), (524, "no detail")],
+)
+@patch("etzah.providers.openrouter.OpenAI")
+def test_a_5xx_that_stands_for_a_timeout_is_not_sent_again(mock_openai_class, status, text):
+    """The call may have run, and been billed, before the gateway gave up on it."""
+    create = mock_openai_class.return_value.chat.completions.create
+    create.side_effect = FakeAPIError(f"Error code: {status} - {text}", status)
+
+    with pytest.raises(LLMProviderError):
+        OpenRouterProvider(api_key="test-key").generate("Hello")
+
+    assert create.call_count == 1

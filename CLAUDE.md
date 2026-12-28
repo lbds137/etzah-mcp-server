@@ -153,7 +153,8 @@ src/etzah/
 ├── main.py              # EtzahMCPServer (entry point)
 ├── manager.py           # ModelManager: routes GLM to the Z.ai plan, the rest to OpenRouter
 ├── credentials.py       # Decrypts systemd user credentials into the environment
-├── json_rpc.py          # JSON-RPC 2.0 implementation
+├── json_rpc.py          # JSON-RPC 2.0 over stdio: a reader, and one worker that runs requests in order
+├── cancellation.py      # Ends a model call when its request is cancelled
 ├── providers/
 │   ├── base.py          # LLMProvider interface and error classes
 │   ├── cli_sub.py       # Optional local subscription CLIs (Antigravity CLI, Claude CLI)

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from model_api import model_api
 
 # tests/integration/<this file> -> tests/integration -> tests -> repo root
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -36,7 +37,9 @@ EXIT_TIMEOUT = 5.0
 class _StdioServer:
     """One spawned server process. ``response()`` never blocks past a deadline."""
 
-    def __init__(self, home: Path, env_overrides: dict[str, str] | None = None) -> None:
+    def __init__(
+        self, home: Path, env_overrides: dict[str, str] | None = None, prelude: str = ""
+    ) -> None:
         assert (REPO_ROOT / "src" / "etzah" / "main.py").is_file(), REPO_ROOT
         env = dict(os.environ)
         # No stored key reaches the child, and no .env up the tree is loaded.
@@ -56,7 +59,7 @@ class _StdioServer:
         # stderr goes to a file: the server logs there, and a full pipe would block it.
         self._stderr = (home / "stderr.log").open("wb")
         self.proc = subprocess.Popen(
-            [sys.executable, "-c", "from etzah.main import main; main()"],
+            [sys.executable, "-c", f"{prelude}\nfrom etzah.main import main; main()"],
             cwd=REPO_ROOT,
             env=env,
             stdin=subprocess.PIPE,
@@ -133,10 +136,10 @@ def spawn(tmp_path):
     that stops every process a test started."""
     started: list[_StdioServer] = []
 
-    def _spawn(**env_overrides: str) -> _StdioServer:
+    def _spawn(prelude: str = "", **env_overrides: str) -> _StdioServer:
         home = tmp_path / f"home-{len(started)}"
         home.mkdir()
-        server = _StdioServer(home, env_overrides)
+        server = _StdioServer(home, env_overrides, prelude)
         started.append(server)
         return server
 
@@ -309,3 +312,63 @@ def test_eof_on_stdin_exits_within_the_deadline(spawn):
     returncode = server.proc.wait(timeout=EXIT_TIMEOUT)
 
     assert returncode == 0
+
+
+@pytest.fixture
+def asking(spawn):
+    """A server whose OpenRouter is on this machine, with an `ask` call in flight."""
+    with model_api() as api:
+        prelude = (
+            "import etzah.providers.openrouter as openrouter\n"
+            f"openrouter.OPENROUTER_BASE_URL = {api.url!r}"
+        )
+        server = spawn(prelude, OPENROUTER_API_KEY="test-key", ZAI_CODING_API_KEY="")
+        call = {"name": "ask", "arguments": {"question": "Why?", "model": "test/model"}}
+        message = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {**call, **_meta(MODERN_VERSION)},
+        }
+        server.send_raw(json.dumps(message).encode() + b"\n")
+        assert api.wait_for(lambda: api.requests)
+        yield server, api
+
+
+def test_a_cancelled_call_hangs_up_on_the_provider_and_gets_no_reply(asking):
+    server, api = asking
+    cancel = {"method": "notifications/cancelled", "params": {"requestId": 1, "reason": "stop"}}
+    server.send_raw(json.dumps({"jsonrpc": "2.0", **cancel}).encode() + b"\n")
+
+    assert api.wait_for(lambda: api.hung_up)
+    # The next line on stdout answers the next request
+    assert server.request("ping", 2, _meta(MODERN_VERSION))["result"] == {}
+
+    server.close_stdin()
+    assert server.proc.wait(timeout=EXIT_TIMEOUT) == 0
+    assert len(server.stdout_lines) == 1
+    assert len(api.requests) == 1
+    logs = server.home / ".claude-mcp-servers" / "etzah" / "logs"
+    assert '"CallCancelled"' in (logs / "tool-calls.log").read_text()
+    assert "may still be billed" in (logs / "etzah-mcp-server.log").read_text()
+
+
+def test_a_call_that_is_not_cancelled_is_answered(asking):
+    """The control for the tests beside it."""
+    server, api = asking
+    api.answer.set()
+
+    response = server.response()
+
+    assert response["id"] == 1
+    assert "the answer" in response["result"]["content"][0]["text"]
+    assert api.hung_up == []
+
+
+def test_eof_ends_a_call_in_flight_and_the_server_exits(asking):
+    server, api = asking
+    server.close_stdin()
+
+    assert server.proc.wait(timeout=EXIT_TIMEOUT) == 0
+    assert api.wait_for(lambda: api.hung_up)
+    assert server.stdout_lines == []

@@ -15,8 +15,11 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
+import time
 from typing import Any
 
+from ..cancellation import check_cancelled, current_token
 from .base import (
     AuthenticationError,
     LLMProvider,
@@ -30,6 +33,7 @@ from .base import (
 logger = logging.getLogger(__name__)
 
 QUOTA_CHECK_TIMEOUT_SECONDS = 15.0
+CANCEL_POLL_SECONDS = 0.1
 DEFAULT_CLI_TIMEOUT_SECONDS = 600.0
 
 # Child CLI and quota subprocesses inherit ONLY these safe runtime/locale/auth-bus variables.
@@ -310,6 +314,42 @@ def _truthy_env(name: str) -> bool:
     return val in ("1", "true", "yes", "on")
 
 
+def _communicate(
+    proc: subprocess.Popen[str], input_text: str | None, timeout: float
+) -> tuple[str, str]:
+    """proc.communicate() that looks every moment whether the request was cancelled.
+
+    The caller then kills the group from this thread, the one that reaps the
+    process, so the kill cannot hit another process that got the same ID.
+    """
+    token = current_token()
+    if token is None:
+        return proc.communicate(input=input_text, timeout=timeout)
+
+    # communicate() called again after a timeout does not finish writing the
+    # input on Python 3.12, so a thread of its own writes it
+    stdin, proc.stdin = proc.stdin, None
+    if stdin is not None:
+
+        def feed() -> None:
+            try:
+                with stdin:
+                    stdin.write(input_text or "")
+            except (OSError, ValueError):
+                pass  # the CLI stopped reading; its exit code and output say why
+
+        threading.Thread(target=feed, name="etzah-cli-input", daemon=True).start()
+
+    deadline = time.monotonic() + timeout
+    while True:
+        token.check()
+        try:
+            return proc.communicate(timeout=CANCEL_POLL_SECONDS)
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(proc.args, timeout) from None
+
+
 def _run_isolated_subprocess(
     cmd: list[str],
     *,
@@ -318,11 +358,12 @@ def _run_isolated_subprocess(
     env: dict[str, str] | None = None,
     timeout: float,
 ) -> subprocess.CompletedProcess[str]:
-    """Run cmd in a dedicated process group and SIGKILL the entire group on timeout."""
+    """Run cmd in a process group of its own; SIGKILL the whole group on timeout or cancel."""
     if input_text is not None and "\x00" in input_text:
         raise ValueError("input contains NUL byte")
     if any("\x00" in part for part in cmd):
         raise ValueError("command argument contains NUL byte")
+    check_cancelled()
 
     proc = subprocess.Popen(
         cmd,
@@ -351,7 +392,7 @@ def _run_isolated_subprocess(
                 pass
 
     try:
-        stdout, stderr = proc.communicate(input=input_text, timeout=timeout)
+        stdout, stderr = _communicate(proc, input_text, timeout)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(proc.pid, signal.SIGKILL)

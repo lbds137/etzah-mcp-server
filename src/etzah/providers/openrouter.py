@@ -8,6 +8,12 @@ from typing import Any
 import httpx
 from openai import APIConnectionError, APITimeoutError, OpenAI
 
+from ..cancellation import (
+    abortable_http_client,
+    check_cancelled,
+    run_abortable,
+    run_model_call,
+)
 from .base import (
     AuthenticationError,
     LLMProvider,
@@ -18,6 +24,7 @@ from .base import (
     ProviderTimeoutError,
     RateLimitError,
     env_number,
+    mentions_timeout,
     sdk_env_hidden,
     text_says_timeout,
 )
@@ -91,6 +98,7 @@ class OpenRouterProvider(LLMProvider):
                     project=None,
                     timeout=self.timeout,
                     max_retries=0,
+                    http_client=abortable_http_client(),
                     default_headers={
                         "HTTP-Referer": f"https://github.com/lbds137/{self.app_name}",
                         "X-Title": self.app_name,
@@ -125,12 +133,16 @@ class OpenRouterProvider(LLMProvider):
         logger.info(f"Generating with OpenRouter model: {model_id}")
 
         try:
-            response = self._create(
+            response = run_model_call(
+                self.name,
                 model_id,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=temperature,
-                max_tokens=max_tokens,
-                **kwargs,
+                lambda: self._create(
+                    model_id,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    **kwargs,
+                ),
             )
 
             if not response.choices:
@@ -194,16 +206,24 @@ class OpenRouterProvider(LLMProvider):
 
     @staticmethod
     def _is_transient(error: Exception, classified: LLMProviderError) -> bool:
-        """Whether a second attempt may succeed: 409, 429, 5xx or a dropped connection."""
+        """Whether to send again: after a 409, 429, 5xx or dropped connection.
+
+        Not after a 5xx that stands for a timeout, by its number (504,
+        Cloudflare's 524) or its text: the call may have run upstream.
+        """
         if isinstance(classified, ProviderTimeoutError):
             return False
         status = getattr(error, "status_code", None)
         if isinstance(status, int):
+            if status in (504, 524) or (status >= 500 and mentions_timeout(str(error))):
+                return False
             return status in (409, 429) or status >= 500
         return isinstance(error, APIConnectionError)
 
     def _classify_error(self, error: Exception, model_id: str) -> LLMProviderError:
         """Map an API error to a provider error, by HTTP status when there is one."""
+        # The error of a call that a cancel cut short: no retry, no fallback, no log line
+        check_cancelled()
         if isinstance(error, LLMProviderError):
             return error
         error_msg = str(error)
@@ -238,10 +258,12 @@ class OpenRouterProvider(LLMProvider):
 
         logger.info("Fetching models from OpenRouter")
         try:
-            response = httpx.get(
-                OPENROUTER_MODELS_URL,
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                timeout=30.0,
+            response = run_abortable(
+                lambda: httpx.get(
+                    OPENROUTER_MODELS_URL,
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    timeout=30.0,
+                )
             )
             response.raise_for_status()
             data = response.json()

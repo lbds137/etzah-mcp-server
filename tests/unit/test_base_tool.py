@@ -239,8 +239,11 @@ class TestNoNetworkInTests:
         client = openai.OpenAI(api_key="test-key", base_url="http://192.0.2.1:9/v1")
         client = client.with_options(max_retries=0, timeout=0.5)
 
-        with pytest.raises(RuntimeError, match="tried to reach the network"):
+        # Older 3.x versions of the SDK wrap the refusal in their connection error
+        with pytest.raises((RuntimeError, openai.APIConnectionError)) as exc_info:
             client.models.list()
+        refusal = exc_info.value.__cause__ or exc_info.value
+        assert "tried to reach the network" in str(refusal)
 
     def test_this_machine_stays_reachable(self):
         import socket

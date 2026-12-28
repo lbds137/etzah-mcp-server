@@ -3,6 +3,7 @@
 import logging
 import math
 import os
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -22,6 +23,8 @@ SDK_ENV_NAMES = (
     "OPENAI_ADMIN_KEY",
 )
 
+_sdk_env_lock = threading.Lock()
+
 
 @contextmanager
 def sdk_env_hidden() -> Iterator[None]:
@@ -30,12 +33,26 @@ def sdk_env_hidden() -> Iterator[None]:
     Passing organization=None and project=None is not enough: the SDK treats
     None as "not given" and reads the environment. The variables are put back
     afterwards; they belong to the user and other programs may need them.
+
+    One block at a time: a debate builds clients on several threads, and one
+    thread putting the variables back would expose them to another's build.
     """
-    hidden = {name: os.environ.pop(name) for name in SDK_ENV_NAMES if name in os.environ}
-    try:
-        yield
-    finally:
-        os.environ.update(hidden)
+    with _sdk_env_lock:
+        hidden = {name: os.environ.pop(name) for name in SDK_ENV_NAMES if name in os.environ}
+        try:
+            yield
+        finally:
+            os.environ.update(hidden)
+
+
+def text_says_timeout(status: Any, message: str) -> bool:
+    """Whether an API error's text makes it a timeout.
+
+    The text counts only when the status allows it: none (no HTTP reply came),
+    408 or 504. A 400 about a "timeout" parameter is not a timeout.
+    """
+    lowered = message.lower()
+    return status in (None, 408, 504) and ("timeout" in lowered or "timed out" in lowered)
 
 
 def env_number(name: str, default: float, *, allow_zero: bool = False) -> float:
@@ -211,7 +228,7 @@ class ProviderTimeoutError(LLMProviderError):
     """
 
     def __init__(self, message: str, provider: str = "", model: str = ""):
-        super().__init__(message, provider, model, is_retryable=True)
+        super().__init__(message, provider, model, is_retryable=False)
 
 
 class AuthenticationError(LLMProviderError):

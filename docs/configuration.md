@@ -86,8 +86,9 @@ What one tool call can cost:
 
 - Most tools make one model call. `debate` makes up to nine.
 - A call that fails with a transient error (rate limit, a 5xx, a dropped
-  connection) is tried once more. A call that times out is never sent again,
-  because the first attempt may already be billed.
+  connection) is tried once more. If the first attempt had already run at the
+  provider when the error came, both can be billed. A call that times out is
+  never sent again, for that reason.
 - A GLM call the Z.ai plan refuses (quota, busy, outage) falls back to
   OpenRouter, which bills it. The `[Model: ...]` line names the fallback and
   its reason.
@@ -125,9 +126,9 @@ What to know about the OpenRouter route:
   settings of your OpenRouter account. The answer names the model, not the
   host that served it. To limit one call, use [`private_only`](#private_only).
 - **App attribution.** Every request carries `HTTP-Referer:
-  https://github.com/lbds137/etzah-mcp` and `X-Title: etzah-mcp`, which is how
-  OpenRouter attributes traffic to an app. They say which program made the
-  call, not who you are.
+  https://github.com/lbds137/etzah-mcp-server` and `X-Title: etzah-mcp-server`,
+  which is how OpenRouter attributes traffic to an app. They say which program
+  made the call, not who you are.
 - **Nothing from `OPENAI_*` variables.** The OpenAI SDK that Etzah uses would
   send `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID` and `OPENAI_CUSTOM_HEADERS` as
   headers to whatever host it talks to. Etzah builds its clients without them.
@@ -183,4 +184,4 @@ Both logs are in `~/.claude-mcp-servers/etzah/logs/`, readable only by you.
 | File | What it holds |
 |------|---------------|
 | `etzah-mcp-server.log` | everything the server reports. All running servers share it, and it starts a new file at 10 MB, so older lines can be lost |
-| `tool-calls.log` | one `tool_call {...}` JSON line for each call: `tool`, `model`, `route`, `duration_ms`, `result` and, when known, the token counts. It is never shortened, so delete or trim it when it grows |
+| `tool-calls.log` | one `tool_call {...}` JSON line for each call: `tool`, `model`, `route`, `duration_ms`, `result` and, when known, the token counts. At 10 MB it becomes `tool-calls.log.1`, replacing the one before, so the newest calls are always kept |

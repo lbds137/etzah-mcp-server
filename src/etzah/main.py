@@ -2,12 +2,13 @@
 Main MCP server implementation that orchestrates all modular components.
 """
 
+import fcntl
 import logging
 import os
 import sys
 import time
 from contextlib import nullcontext
-from logging.handlers import RotatingFileHandler
+from logging.handlers import RotatingFileHandler, WatchedFileHandler
 from os import PathLike
 from typing import IO, Any
 
@@ -81,6 +82,9 @@ LOG_FILE_NAME = "etzah-mcp-server.log"
 # One line per tool call (route, fallback, tokens). Kept apart from the main
 # log, which every server process rotates and fills with start-up lines.
 TOOL_CALL_LOG_NAME = "tool-calls.log"
+# A full file becomes tool-calls.log.1, replacing the one before, so at least
+# the newest 10 MB of lines stay on disk
+TOOL_CALL_LOG_MAX_BYTES = 10 * 1024 * 1024
 
 
 def _make_private(path: str, mode: int) -> None:
@@ -106,6 +110,48 @@ class _PrivateRotatingFileHandler(RotatingFileHandler):
     def _open(self):
         _create_private_file(self.baseFilename)
         return super()._open()
+
+
+class _SharedLogHandler(WatchedFileHandler):
+    """An owner-only log with a size limit that several servers append to.
+
+    RotatingFileHandler loses recent lines on a shared file: a server that has
+    not noticed another's rotation keeps writing to the renamed file, finds it
+    full and rotates again. Here a server renames the file only while it holds
+    a lock on it and the path still leads to it. WatchedFileHandler opens the
+    new file once the old one has moved.
+    """
+
+    def __init__(self, filename: str, max_bytes: int):
+        self.max_bytes = max_bytes
+        super().__init__(filename, mode="a", encoding="utf-8")
+
+    def _open(self):
+        _create_private_file(self.baseFilename)
+        return super()._open()
+
+    def _rotate_if_full(self) -> None:
+        if self.stream is None:
+            return
+        fd = self.stream.fileno()
+        if os.fstat(fd).st_size < self.max_bytes:
+            return
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            if os.path.samestat(os.fstat(fd), os.stat(self.baseFilename)):
+                os.replace(self.baseFilename, f"{self.baseFilename}.1")
+        except FileNotFoundError:
+            pass  # another server has renamed it and not opened the new one yet
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self._rotate_if_full()
+            super().emit(record)
+        except Exception:
+            # The main log, next in line, must still get the record
+            self.handleError(record)
 
 
 def _configure_logging(log_dir: str) -> str:
@@ -134,12 +180,11 @@ def _configure_logging(log_dir: str) -> str:
         force=True,  # Ensure logging is configured even if already configured elsewhere
     )
 
-    # The tool_call lines also go to a plain append-only file that nothing
-    # rotates, so they stay a record of which route answered and what fell back
+    # The tool_call lines also go to a file of their own, where start-up lines
+    # don't push them out: a record of which route answered and what fell back
     tool_calls_file = os.path.join(log_dir, TOOL_CALL_LOG_NAME)
-    _create_private_file(tool_calls_file)
     try:
-        tool_calls = logging.FileHandler(tool_calls_file, mode="a", encoding="utf-8")
+        tool_calls = _SharedLogHandler(tool_calls_file, TOOL_CALL_LOG_MAX_BYTES)
     except OSError as e:
         # The main log still carries the lines; a second file must not stop the server
         logger.warning(f"Tool calls are not recorded in {tool_calls_file}: {e}")

@@ -321,8 +321,9 @@ mcp__etzah__server_info
 # while successful calls omit top-level `error_type` — inspect `calls[]` for per-call errors)
 tail -f ~/.claude-mcp-servers/etzah/logs/etzah-mcp-server.log
 
-# The tool_call lines alone, appended and never rotated (every running server rotates the main
-# log at 10 MB, so its older lines can be lost); both files are mode 0600 in a 0700 folder
+# The tool_call lines alone (every running server rotates the main log at 10 MB, so its older
+# lines can be lost); at 10 MB this one becomes tool-calls.log.1, replacing the one before.
+# Both files are mode 0600 in a 0700 folder
 tail -f ~/.claude-mcp-servers/etzah/logs/tool-calls.log
 ```
 

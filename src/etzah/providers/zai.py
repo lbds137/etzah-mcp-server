@@ -25,6 +25,7 @@ from .base import (
     RateLimitError,
     env_number,
     sdk_env_hidden,
+    text_says_timeout,
 )
 
 logger = logging.getLogger(__name__)
@@ -355,8 +356,7 @@ class ZaiCodingProvider(LLMProvider):
             return RateLimitError(f"quota window exhausted{suffix}", self.name, model)
         if code in ZAI_BUSY_CODES or status == 429:
             return RateLimitError(f"busy or rate limited{suffix}", self.name, model)
-        lowered = raw.lower()
-        if isinstance(error, APITimeoutError) or "timeout" in lowered or "timed out" in lowered:
+        if isinstance(error, APITimeoutError) or text_says_timeout(status, raw):
             return ProviderTimeoutError(raw, provider=self.name, model=model)
         return LLMProviderError(raw, provider=self.name, model=model)
 

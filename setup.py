@@ -28,7 +28,8 @@ setup(
     python_requires=">=3.12",
     install_requires=[
         "python-dotenv>=0.19.0",
-        "openai>=1.0.0,<4",
+        # Both ends are tried: the tests ran on 3.0.0, and CI installs the newest 3.x
+        "openai>=3.0.0,<4",
         "httpx>=0.25.0",
     ],
     extras_require={

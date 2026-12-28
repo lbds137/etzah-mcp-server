@@ -354,18 +354,18 @@ class TestOpenRouterProviderGenerate:
         assert exc_info.value.model == "nonexistent/model"
 
     @patch("etzah.providers.openrouter.OpenAI")
-    def test_generate_timeout_error_is_retryable(self, mock_openai_class):
-        """Test timeout errors are marked as retryable."""
+    def test_generate_timeout_error_is_a_timeout(self, mock_openai_class):
+        """Test timeout errors are told apart, and not marked as retryable."""
         mock_client = Mock()
         mock_client.chat.completions.create.side_effect = Exception("Connection timeout")
         mock_openai_class.return_value = mock_client
 
         provider = OpenRouterProvider(api_key="test-key")
 
-        with pytest.raises(LLMProviderError) as exc_info:
+        with pytest.raises(ProviderTimeoutError) as exc_info:
             provider.generate("Hello")
 
-        assert exc_info.value.is_retryable is True
+        assert exc_info.value.is_retryable is False
 
     def test_missing_key_stays_an_auth_error(self, monkeypatch):
         """Test our own AuthenticationError isn't re-wrapped as a generic error."""
@@ -375,16 +375,16 @@ class TestOpenRouterProviderGenerate:
             OpenRouterProvider(api_key=None).generate("Hello")
 
     @patch("etzah.providers.openrouter.OpenAI")
-    def test_sdk_timeout_message_is_retryable(self, mock_openai_class):
+    def test_sdk_timeout_message_is_a_timeout(self, mock_openai_class):
         """Test the SDK's "Request timed out." message counts as a timeout."""
         mock_openai_class.return_value.chat.completions.create.side_effect = FakeAPIError(
             "Request timed out."
         )
 
-        with pytest.raises(LLMProviderError) as exc_info:
+        with pytest.raises(ProviderTimeoutError) as exc_info:
             OpenRouterProvider(api_key="test-key").generate("Hello")
 
-        assert exc_info.value.is_retryable is True
+        assert exc_info.value.is_retryable is False
 
     @patch("etzah.providers.openrouter.OpenAI")
     def test_words_in_a_400_message_do_not_pick_the_error_class(self, mock_openai_class):
@@ -457,7 +457,7 @@ class TestOpenRouterProviderGenerate:
             OpenRouterProvider(api_key="test-key").generate("Hello")
 
         assert create.call_count == 1
-        assert exc_info.value.is_retryable is True
+        assert exc_info.value.is_retryable is False
         no_retry_delay.assert_not_called()
 
     @pytest.mark.parametrize("status", [400, 401, 403, 404])
@@ -758,8 +758,8 @@ def test_app_attribution_headers_are_kept():
     """OpenRouter attributes traffic to the app by these two headers."""
     sent = _headers_set_on(OpenRouterProvider(api_key="test-key").client)
 
-    assert sent["x-title"] == "etzah-mcp"
-    assert sent["http-referer"] == "https://github.com/lbds137/etzah-mcp"
+    assert sent["x-title"] == "etzah-mcp-server"
+    assert sent["http-referer"] == "https://github.com/lbds137/etzah-mcp-server"
 
 
 @pytest.mark.parametrize(
@@ -782,3 +782,54 @@ def test_vision_tag_follows_what_the_model_accepts(architecture, vision):
     info = ModelInfo.from_openrouter({"id": "somevendor/model-a", "architecture": architecture})
 
     assert ("vision" in info.capabilities) is vision
+
+
+@pytest.mark.parametrize("status", [400, 502])
+@patch("etzah.providers.openrouter.OpenAI")
+def test_the_word_timeout_in_another_error_is_no_timeout(mock_openai_class, status):
+    """A 400 about a "timeout" parameter is a bad request, not a call that ran too long."""
+    mock_openai_class.return_value.chat.completions.create.side_effect = FakeAPIError(
+        f"Error code: {status} - invalid parameter: timeout", status
+    )
+
+    with pytest.raises(LLMProviderError) as exc_info:
+        OpenRouterProvider(api_key="test-key").generate("Hello")
+
+    assert type(exc_info.value) is LLMProviderError
+
+
+def test_clients_built_at_the_same_moment_see_no_openai_variables(monkeypatch):
+    """One thread putting the variables back must not expose them to another's build."""
+    import os
+    import threading
+
+    for name, value in OPENAI_ENV.items():
+        monkeypatch.setenv(name, value)
+    first_inside, second_inside, let_first_go = (threading.Event() for _ in range(3))
+    seen: list[set[str]] = []
+
+    def build(**_):
+        if not first_inside.is_set():
+            first_inside.set()
+            let_first_go.wait(5)
+        else:
+            second_inside.set()
+        seen.append(OPENAI_ENV.keys() & os.environ.keys())
+        return Mock()
+
+    monkeypatch.setattr("etzah.providers.openrouter.OpenAI", build)
+    threads = [
+        threading.Thread(target=lambda: OpenRouterProvider(api_key="test-key").client)
+        for _ in range(2)
+    ]
+    threads[0].start()
+    assert first_inside.wait(5)
+    threads[1].start()
+    overlapped = second_inside.wait(0.2)
+    let_first_go.set()
+    for thread in threads:
+        thread.join(5)
+
+    assert not overlapped
+    assert seen == [set(), set()]
+    assert {name: os.environ.get(name) for name in OPENAI_ENV} == OPENAI_ENV

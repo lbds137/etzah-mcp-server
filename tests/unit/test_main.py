@@ -1282,7 +1282,67 @@ class TestLogFiles:
         assert self._mode(configured / "etzah-mcp-server.log") == 0o600
         assert self._mode(configured / "etzah-mcp-server.log.1") == 0o600
 
-    def test_tool_calls_get_their_own_append_only_file(self, configured):
+    @staticmethod
+    def _shared(path, max_bytes=100):
+        from etzah.main import _SharedLogHandler
+
+        handler = _SharedLogHandler(str(path), max_bytes)
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        return handler
+
+    @staticmethod
+    def _write(handler, text):
+        handler.emit(logging.LogRecord("t", logging.INFO, "f", 1, text, None, None))
+
+    def test_tool_call_log_limit_is_ten_megabytes(self, configured):
+        from etzah.main import _SharedLogHandler
+
+        observability = logging.getLogger("etzah.core.observability")
+        handler = next(h for h in observability.handlers if isinstance(h, _SharedLogHandler))
+
+        assert handler.max_bytes == 10 * 1024 * 1024
+        assert handler.baseFilename == str(configured / "tool-calls.log")
+
+    def test_a_full_tool_call_log_keeps_the_newest_lines(self, tmp_path):
+        path = tmp_path / "tool-calls.log"
+        handler = self._shared(path)
+        try:
+            for i in range(50):
+                self._write(handler, f"line {i:02d}")  # 8 bytes each: 13 fill a file
+        finally:
+            handler.close()
+
+        backup = tmp_path / "tool-calls.log.1"
+        kept = backup.read_text().splitlines() + path.read_text().splitlines()
+        assert kept == [f"line {i:02d}" for i in range(26, 50)]
+        assert self._mode(path) == self._mode(backup) == 0o600
+
+    def test_servers_sharing_the_tool_call_log_lose_no_recent_line(self, tmp_path):
+        """Two servers, each unaware of the other's rotation: one rename, no line dropped."""
+        path = tmp_path / "tool-calls.log"
+        first, second = self._shared(path), self._shared(path)
+        try:
+            self._write(first, "a" * 120)
+            self._write(second, "b" * 120)  # finds it full and renames it
+            self._write(first, "c" * 10)  # still holds the renamed, full file
+
+            backup = tmp_path / "tool-calls.log.1"
+            assert backup.read_text() == "a" * 120 + "\n"
+            assert path.read_text() == "b" * 120 + "\n" + "c" * 10 + "\n"
+        finally:
+            first.close()
+            second.close()
+
+    def test_a_failing_tool_call_log_does_not_cost_the_main_log_its_line(
+        self, configured, monkeypatch
+    ):
+        monkeypatch.setattr(logging, "raiseExceptions", False)
+        with patch("etzah.main.os.fstat", side_effect=OSError("disk trouble")):
+            logging.getLogger("etzah.core.observability").info('tool_call {"tool":"ask"}')
+
+        assert 'tool_call {"tool":"ask"}' in (configured / "etzah-mcp-server.log").read_text()
+
+    def test_tool_calls_get_their_own_file(self, configured):
         """Starts and rotations of the main log cannot push the record out."""
         observability = logging.getLogger("etzah.core.observability")
         observability.info('tool_call {"tool":"ask","route":"openrouter"}')
@@ -1294,10 +1354,6 @@ class TestLogFiles:
         assert len(lines) == 1
         assert lines[0].endswith('tool_call {"tool":"ask","route":"openrouter"}')
         assert str(os.getpid()) in lines[0]
-        # It is a plain file handler: nothing ever rotates it away
-        handler = next(h for h in observability.handlers if isinstance(h, logging.FileHandler))
-        assert type(handler) is logging.FileHandler
-        assert handler.mode == "a"
         # The main log keeps the line too
         assert "tool_call" in (configured / "etzah-mcp-server.log").read_text()
 

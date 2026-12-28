@@ -19,6 +19,7 @@ from .base import (
     RateLimitError,
     env_number,
     sdk_env_hidden,
+    text_says_timeout,
 )
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ class OpenRouterProvider(LLMProvider):
         api_key: str | None = None,
         default_model: str = "~openai/gpt-sol-latest",
         timeout: float = 600.0,
-        app_name: str = "etzah-mcp",
+        app_name: str = "etzah-mcp-server",
         cache_ttl: float | None = None,
     ):
         """Initialize the OpenRouter provider.
@@ -49,7 +50,8 @@ class OpenRouterProvider(LLMProvider):
             api_key: OpenRouter API key. If None, reads from OPENROUTER_API_KEY env var.
             default_model: Default model to use for generation.
             timeout: Request timeout in seconds.
-            app_name: Application name for OpenRouter headers.
+            app_name: Application name for OpenRouter headers: the repository's
+                name, which also ends the HTTP-Referer URL.
             cache_ttl: How long to trust the model list, in seconds. If None,
                 reads ETZAH_CACHE_TTL (default 1 hour).
         """
@@ -207,15 +209,14 @@ class OpenRouterProvider(LLMProvider):
         error_msg = str(error)
         logger.error(f"OpenRouter error: {error_msg}")
         status = getattr(error, "status_code", None)
-        lowered = error_msg.lower()
 
-        if status == 429 or (status is None and "rate limit" in lowered):
+        if status == 429 or (status is None and "rate limit" in error_msg.lower()):
             return RateLimitError(error_msg, provider=self.name, model=model_id)
         if status in (401, 403):
             return AuthenticationError(error_msg, provider=self.name, model=model_id)
         if status == 404:
             return ModelNotFoundError(error_msg, provider=self.name, model=model_id)
-        if isinstance(error, APITimeoutError) or "timeout" in lowered or "timed out" in lowered:
+        if isinstance(error, APITimeoutError) or text_says_timeout(status, error_msg):
             return ProviderTimeoutError(error_msg, provider=self.name, model=model_id)
         return LLMProviderError(error_msg, provider=self.name, model=model_id)
 

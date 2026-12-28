@@ -3,6 +3,7 @@
 import json
 import logging
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -507,3 +508,30 @@ class TestArgumentTypes:
 
         assert output.success is True
         assert tool.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_a_whole_float_for_an_integer_reaches_the_tool_as_an_int(self, run):
+        """JSON Schema counts 5.0 as an integer; a slice by 5.0 would crash the tool."""
+        with patch.object(TypedTool, "execute", autospec=True) as execute:
+            execute.return_value = ToolOutput(success=True, result="ok")
+            output, _ = await run({"limit": 5.0, "ratio": 2.0})
+
+        assert output.success is True
+        received = execute.call_args.args[1]
+        assert (received["limit"], type(received["limit"])) == (5, int)
+        assert type(received["ratio"]) is float
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "value, error",
+        [
+            (0.0, "'limit' must be at least 1"),
+            (float("inf"), "'limit' must be an integer"),
+            (float("nan"), "'limit' must be an integer"),
+        ],
+    )
+    async def test_other_floats_for_an_integer_are_refused(self, run, value, error):
+        output, tool = await run({"limit": value})
+
+        assert output.error == error
+        assert tool.call_count == 0

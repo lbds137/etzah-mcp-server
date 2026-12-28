@@ -42,6 +42,25 @@ def _wanted_instead(value: Any, type_name: Any) -> str | None:
     return wording if wrong or not isinstance(value, python_types) else None
 
 
+def whole_integers(schema: Any, parameters: dict[str, Any]) -> dict[str, Any]:
+    """The arguments, with a whole number sent as 5.0 for an integer made 5.
+
+    JSON Schema counts 5.0 as an integer; Python's slices and ranges do not.
+    """
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    if not isinstance(properties, dict):
+        return parameters
+    whole = {
+        name: int(value)
+        for name, value in parameters.items()
+        if isinstance(value, float)
+        and value.is_integer()
+        and isinstance(properties.get(name), dict)
+        and properties[name].get("type") == "integer"
+    }
+    return {**parameters, **whole}
+
+
 def parameter_error(schema: Any, parameters: dict[str, Any]) -> str | None:
     """The first way the arguments break the tool's schema, or None.
 
@@ -137,6 +156,7 @@ class ConversationOrchestrator:
                 self._log_early_error(tool_name, call_started, "InvalidParameter")
                 return output
 
+        parameters = whole_integers(tool.input_schema, parameters)
         problem = parameter_error(tool.input_schema, parameters)
         if problem:
             output = ToolOutput(success=False, error=problem)

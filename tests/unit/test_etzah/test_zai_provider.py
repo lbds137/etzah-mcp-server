@@ -375,7 +375,7 @@ class TestGenerate:
         with pytest.raises(ProviderTimeoutError) as exc_info:
             provider.generate("Hello", model="glm-5.3")
 
-        assert exc_info.value.is_retryable is True
+        assert exc_info.value.is_retryable is False
         assert "no complete reply" in str(exc_info.value)
         assert stream.closed is True
 
@@ -456,7 +456,20 @@ class TestGenerate:
         with pytest.raises(ProviderTimeoutError) as exc_info:
             provider.generate("Hello", model="glm-5.3")
 
-        assert exc_info.value.is_retryable is True
+        assert exc_info.value.is_retryable is False
+
+    @pytest.mark.parametrize("status", [400, 500, 503])
+    @patch("etzah.providers.zai.OpenAI")
+    def test_the_word_timeout_in_another_error_is_no_timeout(self, mock_openai, provider, status):
+        """Test such an error stays a plain one, which falls back to OpenRouter."""
+        mock_openai.return_value.chat.completions.create.side_effect = FakeAPIError(
+            f"Error code: {status} - invalid parameter: timeout", status
+        )
+
+        with pytest.raises(LLMProviderError) as exc_info:
+            provider.generate("Hello", model="glm-5.3")
+
+        assert type(exc_info.value) is LLMProviderError
 
     def test_generate_without_key_is_an_auth_error(self, monkeypatch):
         """Test a provider without a key fails clearly."""
